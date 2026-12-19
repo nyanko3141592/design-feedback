@@ -1,7 +1,7 @@
 {
   "name": "design-feedback",
   "private": true,
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Handwritten conversations with coding agents, stored as local files.",
   "license": "MIT",
   "workspaces": [
@@ -13,6 +13,7 @@
     "node": ">=22"
   },
   "scripts": {
+    "demo": "pnpm build && node scripts/demo.mjs",
     "build": "tsc -b",
     "test": "pnpm build && node --test tests/*.test.mjs",
     "design-feedback": "node packages/cli/dist/index.js"

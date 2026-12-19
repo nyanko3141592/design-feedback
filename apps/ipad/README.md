@@ -13,6 +13,8 @@ open DesignFeedback.xcodeproj
 
 Select the DesignFeedback scheme. For a physical device, select your own signing team and an available bundle identifier. The generated project stays local. Run Product → Test for exchange and drawing tests.
 
+For a signed Release build with an existing profile, run `DEVELOPMENT_TEAM="<Team ID>" scripts/build-ipad.sh` at the repository root. After building the CLI, run `scripts/demo-ipad.sh` to create a disposable simulator and run the unit and seeded UI tests. The ConversationDemo scheme needs the fixture installed by that script. See [setup](../../docs/SETUP.md) for deployment, Taildrive, and diagnostics.
+
 ## Connect for an SMB trial
 
 See the [SMB and Taildrive test plan](../../docs/DESIGN.md). Neither route has been verified on a physical device.

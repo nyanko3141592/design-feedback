@@ -16,6 +16,7 @@ targets:
     sources: [Sources]
     settings:
       base:
+        TARGETED_DEVICE_FAMILY: "2"
         PRODUCT_BUNDLE_IDENTIFIER: com.nyanko3141592.DesignFeedback
         INFOPLIST_KEY_CFBundleDisplayName: Design Feedback
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
@@ -31,7 +32,22 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.nyanko3141592.DesignFeedbackTests
+  ConversationUI:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: DesignFeedback
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.nyanko3141592.ConversationUI
 schemes:
+  ConversationDemo:
+    build:
+      targets:
+        DesignFeedback: all
+    test:
+      targets: [DesignFeedbackTests, ConversationUI]
   DesignFeedback:
     build:
       targets:

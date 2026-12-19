@@ -453,3 +453,40 @@ test("a shared timeline reads as a conversation before and after a person joins 
   );
   assert.deepEqual(history[2], reply);
 });
+
+test("sharing guidance is read-only, detects the GUI client and does not disclose unrelated devices", (t) => {
+  const { root, file } = fixture(t);
+  const bin = file("tailscale");
+  fs.writeFileSync(
+    bin,
+    `#!/bin/sh
+case "$*" in
+"status --json") echo '{"BackendState":"Running","Self":{"TailscaleIPs":["100.64.0.5"]},"Peer":{"x":"private-peer"}}';;
+"drive list") echo "not supported when using the macOS GUI app" >&2;exit 1;;
+*) touch unexpected;exit 2;;
+esac
+`,
+    { mode: 0o700 },
+  );
+  const env = { ...process.env, PATH: root + ":" + process.env.PATH };
+  const guide = (...args) =>
+    JSON.parse(
+      execFileSync(
+        process.execPath,
+        [cli, "init", "--sharing", "--json", ...args],
+        { cwd: root, env, encoding: "utf8" },
+      ),
+    ).sharing;
+  const preview = guide();
+  assert.equal(preview.taildrive, "gui");
+  assert.equal(
+    preview.path,
+    join(fs.realpathSync(root), ".feedback", "exchange"),
+  );
+  assert.match(preview.steps.join(" "), /smb:\/\/100\.64\.0\.5/);
+  assert.doesNotMatch(JSON.stringify(preview), /private-peer/);
+  assert.equal(fs.existsSync(file(".feedback")), false);
+  assert.equal(guide("--yes").name, preview.name);
+  assert.equal(fs.existsSync(preview.path), true);
+  assert.equal(fs.existsSync(file("unexpected")), false);
+});

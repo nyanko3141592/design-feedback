@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { sharing } from "./sharing.js";
 import { Command, Option } from "commander";
 import { setTimeout as delay } from "node:timers/promises";
 import {
@@ -40,7 +41,7 @@ const app = new Command()
     `
 はじめて使うとき
   design-feedback init                  変更予定を確認
-  design-feedback init --yes            初期化
+  design-feedback init --yes --sharing  初期化して共有方法を表示
   design-feedback push 1-home.png --author UI担当 -m 余白を広げました
   design-feedback push -m 位置を調整中です
   design-feedback pull --json           会話と新しい返信を読む
@@ -61,11 +62,13 @@ app
   .description("導入予定を表示。--yes で適用")
   .option("--yes", "表示された構成を作成")
   .option("--name <name>", "プロジェクト表示名")
+  .option("--sharing", "SMB と Taildrive の設定状況を調べ、接続手順を表示")
   .option("--agents", "AGENTS.md に投稿と返信の手順を追記")
   .action((opts) => {
     const info = init(root(), opts);
+    const guide = opts.sharing ? sharing(info.root) : undefined;
     print(
-      info,
+      { ...info, sharing: guide },
       [
         info.root,
         info.changes.length
@@ -75,6 +78,7 @@ app
         info.changes.length && !info.applied
           ? "同じコマンドに --yes を付けて適用してください。"
           : "共有先: .feedback/exchange/",
+        ...(guide?.steps ?? []),
       ].join("\n"),
     );
   });
