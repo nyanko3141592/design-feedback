@@ -2,10 +2,25 @@
   "name": "design-feedback",
   "private": true,
   "version": "0.0.0",
-  "description": "Open-source design feedback over Tailscale: screenshots, handwritten annotation, no proprietary service. Monorepo: apps/server, apps/web, apps/ipad, packages/cli, packages/core.",
+  "description": "Handwritten conversations with coding agents, stored as local files.",
   "license": "MIT",
   "workspaces": [
     "apps/*",
     "packages/*"
-  ]
+  ],
+  "packageManager": "pnpm@10.28.2",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "test": "pnpm build && node --test tests/*.test.mjs",
+    "design-feedback": "node packages/cli/dist/index.js"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "pngjs": "^7.0.0",
+    "prettier": "^3.6.2",
+    "typescript": "~5.9.3"
+  }
 }

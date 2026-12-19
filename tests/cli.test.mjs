@@ -1,0 +1,265 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawnSync, execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { PNG } from "pngjs";
+
+const cli = fileURLToPath(
+  new URL("../packages/cli/dist/index.js", import.meta.url),
+);
+function image(color = 0) {
+  const png = new PNG({ width: 6, height: 6 });
+  png.data.fill(255);
+  png.data[0] = color;
+  return PNG.sync.write(png, { deflateLevel: 0 });
+}
+function fixture(t, withGit = false) {
+  const root = fs.mkdtempSync(join(tmpdir(), "design-feedback-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const file = (...p) => join(root, ...p);
+  const git = (...args) => execFileSync("git", args, { cwd: root });
+  if (withGit) git("init", "-q", "-b", "main");
+  function run(...args) {
+    const result = spawnSync(process.execPath, [cli, "--json", ...args], {
+      cwd: root,
+      encoding: "utf8",
+    });
+    assert.ok(result.stdout, "CLI failed: " + result.stderr);
+    return { ...JSON.parse(result.stdout), code: result.status };
+  }
+  function ok(...args) {
+    const r = run(...args);
+    assert.equal(r.code, 0, JSON.stringify(r));
+    return r;
+  }
+  const put = (p, color) => fs.writeFileSync(file(p), image(color));
+  const init = () => ok("init", "--yes");
+  const start = () => {
+    init();
+    put("1-home.png", 0);
+    return ok("push", "--markers", "1-home.png", "-s", "demo");
+  };
+  return { root, file, git, run, ok, put, init, start };
+}
+
+test("init previews and preserves existing files; Git excludes the entire working area", (t) => {
+  const { file, git, run, ok } = fixture(t, true);
+  fs.writeFileSync(file("AGENTS.md"), "keep me");
+  fs.writeFileSync(file(".gitignore"), "build/");
+  assert.equal(ok("init", "--agents").changes.length, 3);
+  assert.equal(fs.existsSync(file(".feedback")), false);
+  ok("init", "--agents", "--yes");
+  assert.deepEqual(ok("init", "--agents", "--yes").changes, []);
+  assert.match(fs.readFileSync(file("AGENTS.md"), "utf8"), /^keep me/);
+  assert.match(fs.readFileSync(file(".gitignore"), "utf8"), /^build\//);
+  git("check-ignore", ".feedback/exchange/a.png");
+  fs.writeFileSync(file("AGENTS.md"), "run dfb push");
+  assert.equal(run("init", "--agents", "--yes").code, 1);
+});
+test("Files order, caption carry-over, changed marks, history and explicit removal", (t) => {
+  const { file, init, put, ok, run } = fixture(t, true);
+  init();
+  const names = ["10-last.png", "2b-added.png", "1-first.png", "2-second.png"];
+  names.forEach((n, i) => put(n, i));
+  const first = ok("push", "--markers", ...names, "-c", "1-first.png=最初");
+  assert.deepEqual(
+    first.manifest.images.map((i) => i.id),
+    ["first", "second", "added", "last"],
+  );
+  assert.match(
+    fs.readFileSync(join(first.path, "00-index.txt"), "utf8"),
+    /最初/,
+  );
+  fs.renameSync(
+    join(first.path, "approve-template.txt"),
+    join(first.path, "approved.txt"),
+  );
+  assert.equal(run("pull").code, 2);
+  assert.equal(ok("pull", "--trust-marker").decision, "approved");
+  put("2-second.png", 91);
+  assert.equal(run("push", ...names.slice(1)).code, 1);
+  const second = ok("push", ...names.slice(1), "--drop", names[0]);
+  assert.deepEqual(
+    second.manifest.images.map((i) => i.change),
+    ["同一", "変更", "同一"],
+  );
+  assert.equal(second.manifest.images[0].caption, "最初");
+  assert.deepEqual(second.manifest.removed, [names[0]]);
+  assert.equal(ok("pull", "--round", "r001").decision, "approved");
+  assert.equal(ok("status").state, "unseen");
+  fs.copyFileSync(
+    join(first.path, "approved.txt"),
+    join(second.path, "approved.txt"),
+  );
+  assert.equal(run("pull", "--trust-marker").code, 2);
+});
+test("offline return, renamed annotation, wait timeout, durable idempotent reply", (t) => {
+  const { file, start, ok, run } = fixture(t);
+  const { path } = start();
+  const call = (...a) => ok("-s", "demo", ...a);
+  assert.equal(run("status").code, 1);
+  assert.equal(run("wait", "-s", "demo", "--timeout", "0").code, 3);
+  const annotated = join(path, "1-home_annotated.png");
+  fs.copyFileSync(join(path, "1-home.png"), annotated);
+  assert.equal(call("pull").state, "unseen");
+  fs.writeFileSync(annotated, image(13));
+  assert.equal(call("wait", "--timeout", "1").state, "feedback");
+  fs.renameSync(join(path, "done-template.txt"), join(path, "done.txt"));
+  assert.equal(call("status").decision, null);
+  const reply = call("pull");
+  assert.equal(reply.decision, "changes_requested");
+  assert.equal(call("pull").fresh, false);
+  const screen = reply.screens[0];
+  assert.deepEqual(
+    fs.readFileSync(file(".feedback", screen.original)),
+    image(0),
+  );
+  assert.deepEqual(
+    fs.readFileSync(file(".feedback", screen.annotated)),
+    image(13),
+  );
+  fs.writeFileSync(annotated, image(14));
+  assert.equal(call("pull").fresh, true);
+  fs.rmSync(path, { recursive: true });
+  assert.equal(call("pull").fresh, false);
+});
+test("identical mtime and size, overwritten copy, explicit completion, branch separation", (t) => {
+  const { file, git, ok, run, start } = fixture(t, true);
+  const { path } = start();
+  const copy = join(path, "1-home.png");
+  const time = new Date(1700000000000);
+  fs.utimesSync(copy, time, time);
+  assert.equal(ok("pull", "-s", "demo").state, "unseen");
+  const size = fs.statSync(copy).size;
+  const alt = Array.from({ length: 255 }, (_, i) => image(i + 1)).find(
+    (b) => b.length === size,
+  );
+  assert.ok(alt);
+  fs.writeFileSync(copy, alt);
+  fs.utimesSync(copy, time, time);
+  const reply = ok("pull", "-s", "demo", "--done", "chat", "--round", "r001");
+  assert.equal(reply.decision, "changes_requested");
+  assert.deepEqual(
+    fs.readFileSync(file(".feedback", reply.screens[0].original)),
+    image(0),
+  );
+  git("switch", "-q", "--orphan", "other");
+  assert.equal(run("status", "-s", "demo").code, 1);
+});
+test("wrong revision, conflicting markers, partial PNG, unknown sidecar and symlinks block confirmation", (t) => {
+  const { file, start, run } = fixture(t, true);
+  const { path } = start();
+  const blocked = () =>
+    assert.equal(run("-s", "demo", "pull", "--trust-marker").code, 2);
+  const extra = join(path, "1-home_annotated.png");
+  fs.writeFileSync(extra, image(3).subarray(0, 34));
+  blocked();
+  fs.unlinkSync(extra);
+  fs.symlinkSync(file("1-home.png"), extra);
+  blocked();
+  fs.unlinkSync(extra);
+  fs.writeFileSync(join(path, "comments.md"), "pending");
+  blocked();
+  fs.unlinkSync(join(path, "comments.md"));
+  fs.renameSync(join(path, "approve-template.txt"), join(path, "approved.txt"));
+  fs.renameSync(join(path, "done-template.txt"), join(path, "done.txt"));
+  blocked();
+  fs.unlinkSync(join(path, "done.txt"));
+  fs.writeFileSync(file("new-source.ts"), "changed");
+  blocked();
+});
+test("explicit approval and close are separate; closed sessions preserve history", (t) => {
+  const { start, run, ok } = fixture(t);
+  start();
+  assert.equal(
+    run("-s", "demo", "approve", "--round", "r002", "--source", "chat").code,
+    1,
+  );
+  const r = ok("-s", "demo", "approve", "--round", "r001", "--source", "chat");
+  assert.equal(r.decision, "approved");
+  ok("-s", "demo", "close", "--yes");
+  assert.equal(ok("-s", "demo", "status").closed, true);
+  assert.equal(run("-s", "demo", "push", "1-home.png").code, 1);
+});
+test("capture failure, expected screen missing or source changed never publishes a partial round", (t) => {
+  const { file, init, put, run, ok } = fixture(t, true);
+  init();
+  put("1-home.png", 1);
+  fs.writeFileSync(
+    file("capture"),
+    '#!/bin/sh\ncp 1-home.png "$DESIGN_FEEDBACK_OUTPUT/1-home.png"\ntouch changed\n',
+    { mode: 0o700 },
+  );
+  assert.equal(run("push", "--capture", "./capture").code, 1);
+  assert.equal(run("push", "--capture", "/usr/bin/false").code, 1);
+  assert.equal(run("push", "1-home.png", "--expect", "2-next.png").code, 1);
+  assert.equal(ok("status").round, null);
+  assert.equal(ok("push", "--capture", "./capture").manifest.round, "r001");
+});
+test("push never blocks; app discovers rounds, seen state and late feedback survive restarts", (t) => {
+  const { file, start, ok, put } = fixture(t);
+  const a = start();
+  const call = (...args) => ok("-s", "demo", ...args);
+  const meta = JSON.parse(fs.readFileSync(join(a.path, "round.json"), "utf8"));
+  assert.equal(meta.images[0].name, "1-home.png");
+  assert.equal(meta.round, "r001");
+  assert.ok(!JSON.stringify(meta).includes(file()));
+  fs.writeFileSync(join(a.path, "seen.txt"), meta.token);
+  assert.equal(call("status").state, "seen");
+  put("1-home.png", 5);
+  const b = call("push", "1-home.png");
+  assert.equal(b.manifest.round, "r002");
+  fs.writeFileSync(join(a.path, "1-home.txt"), "位置を調整");
+  fs.writeFileSync(join(a.path, "1-home_annotated.png"), image(42));
+  const response = call("pull");
+  assert.equal(response.state, "unseen");
+  assert.equal(response.conversation.turns.length, 2);
+  assert.equal(
+    response.conversation.turns[0].replies[0].screens[0].comments[0],
+    "位置を調整",
+  );
+  assert.equal(fs.existsSync(join(b.path, "approve-template.txt")), false);
+  assert.equal(response.new_replies.length, 1);
+  const earlier = response.rounds[0];
+  assert.equal(earlier.state, "feedback");
+  assert.equal(earlier.decision, null);
+  assert.equal(earlier.screens[0].comments[0], "位置を調整");
+  assert.deepEqual(call("pull").new_replies, []);
+  assert.equal(call("pull", "--round", "r001").reply_id, earlier.reply_id);
+  assert.equal(call("push", "1-home.png").manifest.round, "r003");
+});
+test("audio and late ink are snapshotted under separate reply IDs even after an optional approval", (t) => {
+  const { start, ok, file } = fixture(t);
+  const { path } = start();
+  const call = (...args) => ok("-s", "demo", ...args);
+  fs.renameSync(join(path, "approve-template.txt"), join(path, "approved.txt"));
+  const sign = call("pull", "--trust-marker");
+  assert.equal(sign.decision, "approved");
+  call("push", "1-home.png");
+  fs.writeFileSync(join(path, "1-home_annotated.png"), image(23));
+  const audio = Buffer.from("00000014667479704d344120000002004d344120", "hex");
+  fs.writeFileSync(join(path, "1-home.m4a"), audio);
+  const late = call("pull").rounds[0];
+  assert.notEqual(late.reply_id, sign.reply_id);
+  assert.equal(late.decision, null);
+  assert.equal(late.state, "feedback");
+  assert.deepEqual(
+    fs.readFileSync(file(".feedback", late.screens[0].audio[0])),
+    audio,
+  );
+  assert.equal(call("pull").new_replies.length, 0);
+});
+test("wait exits on new feedback without a decision, and close retains outstanding replies", (t) => {
+  const { start, ok, run } = fixture(t);
+  const { path } = start();
+  fs.writeFileSync(join(path, "1-home.txt"), "お願いします");
+  const reply = ok("wait", "-s", "demo", "--timeout", "0");
+  assert.equal(reply.fresh, true);
+  assert.equal(reply.decision, null);
+  assert.equal(run("wait", "-s", "demo", "--timeout", "0").code, 3);
+  ok("close", "--yes", "-s", "demo");
+  assert.equal(ok("pull", "-s", "demo").reply_id, reply.reply_id);
+});

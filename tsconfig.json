@@ -1,0 +1,13 @@
+{
+  "files": [],
+  "references": [{ "path": "packages/core" }, { "path": "packages/cli" }],
+  "compilerOptions": {
+    "composite": true,
+    "target": "ES2022",
+    "module": "NodeNext",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "skipLibCheck": true,
+    "verbatimModuleSyntax": true
+  }
+}

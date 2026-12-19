@@ -1,0 +1,227 @@
+import * as fs from "node:fs";
+import { basename, join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { check, directory, hash, png, read, stat, write } from "./files.js";
+import { type Context, revision, session } from "./project.js";
+import { type Image, type Manifest, manifest, stamp } from "./review.js";
+export { init, session, revision } from "./project.js";
+export { manifest, inspect, conversation } from "./review.js";
+export { projectRoot, check } from "./files.js";
+
+interface Push {
+  markers?: boolean;
+  title?: string;
+  message?: string;
+  caption?: string[];
+  drop?: string[];
+  capture?: string;
+  expect?: string[];
+}
+function line(value: string) {
+  check(
+    value.trim() && !/[\r\n\x00-\x1f]/.test(value),
+    "タイトル・説明には空でない1行を指定してください。",
+  );
+  return value.trim();
+}
+function collect(files: string[], opts: Push, prev?: Manifest) {
+  check(
+    files.length,
+    "番号付きの PNG を1枚以上指定してください。例: 1-home.png",
+  );
+  const captions = new Map<string, string>();
+  for (const pair of opts.caption ?? []) {
+    const split = pair.indexOf("=");
+    check(
+      split > 0,
+      "キャプションは 1-home.png=一覧 の形式で指定してください。",
+    );
+    const file = pair.slice(0, split);
+    check(!captions.has(file), "説明が重複しています: " + file);
+    captions.set(file, line(pair.slice(split + 1)));
+  }
+  let total = 0;
+  const images: Image[] = [];
+  const data = new Map<string, Buffer>();
+  for (const file of files) {
+    const name = basename(file);
+    const match = /^[1-9]\d*[a-z]?-([a-z0-9][a-z0-9_-]*)\.png$/.exec(name);
+    check(
+      match && !name.endsWith("_annotated.png"),
+      "番号付き PNG を指定してください。例: 2b-login-retry.png → " + name,
+    );
+    const id = match[1]!;
+    check(!images.some((i) => i.id === id), "画面 ID が重複しています: " + id);
+    const old = prev?.images.find((img) => img.id === id);
+    const bytes = read(file),
+      digest = hash(bytes);
+    total += bytes.length;
+    check(total <= 60 * 1024 * 1024, "原本の合計は60 MiB以内にしてください。");
+    const caption = captions.get(name) ?? old?.caption ?? id;
+    captions.delete(name);
+    data.set(name, bytes);
+    images.push({
+      id,
+      name,
+      caption,
+      hash: digest,
+      ...png(bytes, name),
+      size: bytes.length,
+      mtimeMs: 0,
+      change: !old ? "追加" : old.hash === digest ? "同一" : "変更",
+    });
+  }
+  check(
+    captions.size === 0,
+    "説明の対象画像がありません: " + [...captions.keys()].join(", "),
+  );
+  for (const expected of opts.expect ?? [])
+    check(data.has(expected), "撮影不足: " + expected);
+  const removed =
+    prev?.images
+      .filter((img) => !images.some((i) => i.id === img.id))
+      .map((i) => i.name) ?? [];
+  for (const name of removed)
+    check(
+      opts.drop?.includes(name),
+      "前回の画像が不足しています: " + name + "。意図した削除は --drop " + name,
+    );
+  for (const name of opts.drop ?? [])
+    check(removed.includes(name), "削除対象を確認してください: " + name);
+  images.sort((a, b) => a.name.localeCompare(b.name, "en", { numeric: true }));
+  return { images, removed, data };
+}
+export async function push(s: Context, files: string[], opts: Push = {}) {
+  check(
+    !s.closed,
+    "終了したセッションです。--session で新しい対象名を指定してください。",
+  );
+  const previous = s.ids.length ? manifest(s) : undefined;
+  const round =
+    "r" + String(Number(previous?.round.slice(1) ?? 0) + 1).padStart(3, "0");
+  const rev = revision(s.root);
+  const temp = fs.mkdtempSync(join(s.folder, ".capture-"));
+  try {
+    if (opts.capture) {
+      check(!files.length, "--capture と入力画像は同時に指定できません。");
+      execFileSync(opts.capture, [], {
+        cwd: s.root,
+        env: { ...process.env, DESIGN_FEEDBACK_OUTPUT: temp },
+        stdio: ["ignore", 2, 2],
+      });
+      files = fs
+        .readdirSync(temp)
+        .filter((n) => n.endsWith(".png"))
+        .map((n) => join(temp, n));
+    }
+    const { images, removed, data } = collect(files, opts, previous);
+    const m: Manifest = {
+      round,
+      session: s.id,
+      revision: rev,
+      title: line(opts.title ?? previous?.title ?? s.target),
+      message: line(opts.message ?? "画面を更新しました"),
+      images,
+      removed,
+      token: randomUUID(),
+      created: new Date().toISOString(),
+    };
+    const bundle = directory(join(temp, "bundle"), true);
+    const originals = directory(join(bundle, "original"), true);
+    const exchange = directory(join(temp, "exchange"), true);
+    for (const img of images) {
+      const file = data.get(img.name)!;
+      fs.writeFileSync(join(originals, img.name), file, {
+        flag: "wx",
+        mode: 0o400,
+      });
+      fs.writeFileSync(join(exchange, img.name), file, { flag: "wx" });
+      img.mtimeMs = fs.statSync(join(exchange, img.name)).mtimeMs;
+    }
+    const list = [
+      m.title + " / " + round,
+      m.message,
+      "",
+      ...images.map((i) => "[" + i.change + "] " + i.name + " — " + i.caption),
+      ...removed.map((n) => "[削除] " + n),
+      "",
+      "画像に書き込み、同じ場所に保存してください。別名の場合は末尾を _annotated.png に。",
+      "返信は任意です。画像と同じ名前の .txt や .m4a も添えられます。",
+    ];
+    fs.writeFileSync(join(exchange, "00-index.txt"), list.join("\n") + "\n");
+    if (opts.markers) {
+      fs.writeFileSync(
+        join(exchange, "done-template.txt"),
+        stamp(m, "changes_requested"),
+      );
+      fs.writeFileSync(
+        join(exchange, "approve-template.txt"),
+        stamp(m, "approved"),
+      );
+    }
+    write(join(exchange, "round.json"), {
+      schema: 1,
+      project: { id: s.projectId, name: s.project },
+      session: s.id,
+      round,
+      created: m.created,
+      title: m.title,
+      message: m.message,
+      token: m.token,
+      removed,
+      images: images.map(
+        ({ id, name, caption, width, height, hash, change }) => ({
+          id,
+          name,
+          caption,
+          width,
+          height,
+          hash,
+          change,
+        }),
+      ),
+    });
+    write(join(bundle, "manifest.json"), m);
+    check(
+      revision(s.root) === rev && session(s.root, s.target).id === s.id,
+      "撮影中に対象版が変わりました。再撮影してください。",
+    );
+    check(!stat(join(s.folder, "closed.json")), "セッションは終了しています。");
+    const dest = join(directory(s.shared, true), round);
+    check(!stat(dest), "同じ回が共有先にあります。status で確認してください。");
+    const local = join(s.rounds, round);
+    fs.renameSync(bundle, local);
+    try {
+      fs.renameSync(exchange, dest);
+    } catch (error) {
+      fs.renameSync(local, bundle);
+      throw error;
+    }
+    return {
+      manifest: m,
+      path: dest,
+      notice:
+        m.title +
+        " · " +
+        s.id +
+        "/" +
+        round +
+        " · " +
+        images.length +
+        "画面（変更 " +
+        images.filter((i) => i.change === "変更").length +
+        "） · " +
+        m.message,
+    };
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+}
+export function close(s: Context) {
+  if (!s.closed)
+    write(join(s.folder, "closed.json"), {
+      closedAt: new Date().toISOString(),
+    });
+  return { session: s.id, closed: true };
+}

@@ -1,5 +1,5 @@
-# packages/cli
+# design-feedback CLI
 
-The `design-feedback` command line tool for coding agents and humans:
-capture/send screenshots, wait for feedback, pull annotated files, approve a round.
-Replaces the proprietary push / wait / pull / approve flow. Status: design phase.
+Run `pnpm build` at the workspace root, then `node packages/cli/dist/index.js --help`. See the [walkthrough](../../README.md#try-a-round) for a complete round.
+
+For agent use, run `pull --json` on resume and inspect every entry in `rounds`. Review images and comments against their recorded revision. Keep working after `push`. Only run `wait` when explicitly monitoring a session.

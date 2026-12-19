@@ -1,0 +1,441 @@
+import * as fs from "node:fs";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import {
+  check,
+  directory,
+  hash,
+  json,
+  png,
+  read,
+  stat,
+  write,
+} from "./files.js";
+import { type Context, roundPath, revision } from "./project.js";
+
+export interface Image {
+  id: string;
+  name: string;
+  caption: string;
+  hash: string;
+  width: number;
+  height: number;
+  size: number;
+  mtimeMs: number;
+  change: "追加" | "変更" | "同一";
+}
+export interface Manifest {
+  round: string;
+  session: string;
+  revision: string;
+  title: string;
+  message: string;
+  created: string;
+  images: Image[];
+  removed: string[];
+  token: string;
+}
+export function manifest(s: Context, id?: string) {
+  const key = id ?? s.ids.at(-1);
+  check(
+    key && s.ids.includes(key),
+    "ラウンドが見つかりません。status で対象を確認してください。",
+  );
+  const dir = directory(join(s.rounds, key));
+  const m = json<Manifest>(join(dir, "manifest.json"));
+  check(
+    m.session === s.id && m.round === key,
+    "セッションまたはラウンドが一致しません。",
+  );
+  return m;
+}
+export const stamp = (m: Manifest, decision: string) =>
+  [m.session, m.round, m.token, decision].join(" ") + "\n";
+type Decision = "approved" | "changes_requested";
+interface Attachment {
+  id: string;
+  original: string;
+  annotated: string | null;
+  comments: string[];
+  audio: string[];
+}
+export interface Reply {
+  project: string;
+  session: string;
+  round: string;
+  revision: string;
+  state: "unseen" | "seen" | "feedback";
+  decision: Decision | null;
+  reply_id: string | null;
+  source: string | null;
+  screens: Attachment[];
+  warnings: string[];
+  pending: number;
+  closed: boolean;
+  fingerprint?: string;
+  confirmed_at?: string;
+  error?: string;
+  fresh: boolean;
+}
+function empty(s: Context, m: Manifest): Reply {
+  return {
+    project: s.project,
+    session: s.id,
+    round: m.round,
+    revision: m.revision,
+    state: "unseen",
+    decision: null,
+    reply_id: null,
+    source: null,
+    screens: m.images.map((i) => ({
+      id: i.id,
+      original: join(roundPath(s, m.round), "original", i.name),
+      annotated: null,
+      comments: [],
+      audio: [],
+    })),
+    warnings: [],
+    pending: 0,
+    closed: s.closed,
+    fresh: false,
+  };
+}
+function committed(s: Context, m: Manifest) {
+  const replies = join(s.rounds, m.round, "replies");
+  if (!stat(replies)) return;
+  const last = fs
+    .readdirSync(directory(replies))
+    .filter((n) => /^reply-\d+$/.test(n))
+    .sort((a, b) => Number(a.slice(6)) - Number(b.slice(6)))
+    .at(-1);
+  if (!last) return;
+  const file = join(directory(join(replies, last)), "reply.json");
+  return { ...json<Reply>(file), closed: s.closed, fresh: false };
+}
+interface Entry {
+  data: Buffer;
+  digest: string;
+  mtime: number;
+}
+const marked = (name: string) => name.replace(/\.png$/, "_annotated.png");
+const stem = (img: Image) => img.name.slice(0, -4);
+function snapshot(s: Context, m: Manifest) {
+  const dir = directory(join(directory(s.shared), m.round));
+  const entries = new Map<string, Entry>();
+  const known = new Set([
+    "00-index.txt",
+    "round.json",
+    "seen.txt",
+    "approve-template.txt",
+    "done-template.txt",
+    "done.txt",
+    "approved.txt",
+  ]);
+  for (const img of m.images) {
+    for (const name of [
+      img.name,
+      marked(img.name),
+      stem(img) + ".txt",
+      stem(img) + ".m4a",
+    ])
+      known.add(name);
+  }
+  let total = 0;
+  for (const name of fs.readdirSync(dir).sort()) {
+    if (name.startsWith(".") || name.endsWith(".tmp") || name.endsWith("~"))
+      continue;
+    check(known.has(name), "未対応の添付を確認してください: " + name);
+    const path = join(dir, name),
+      data = read(path, name.endsWith(".txt") ? 1024 * 1024 : undefined);
+    total += data.length;
+    check(
+      total <= 128 * 1024 * 1024,
+      "1回の添付は合計128 MiB以内にしてください。",
+    );
+    entries.set(name, {
+      data,
+      digest: hash(data),
+      mtime: fs.lstatSync(path).mtimeMs,
+    });
+  }
+  const metadata = entries.get("round.json");
+  check(
+    metadata && JSON.parse(metadata.data.toString()).token === m.token,
+    "別の回の round.json、またはファイル不足です。",
+  );
+  const content = [...entries]
+    .filter(
+      ([name]) =>
+        ![
+          "00-index.txt",
+          "round.json",
+          "seen.txt",
+          "approve-template.txt",
+          "done-template.txt",
+        ].includes(name),
+    )
+    .map(([name, e]) => [name, e.digest, e.data.length]);
+  return {
+    entries,
+    fingerprint: hash(JSON.stringify(content)),
+    stable: JSON.stringify([
+      content,
+      [...entries.values()].map((e) => e.mtime),
+    ]),
+  };
+}
+type Request = { decision: Decision; source: string; round: string };
+export async function inspect(
+  s: Context,
+  m: Manifest,
+  options: { record?: boolean; manual?: Request; trustMarker?: boolean } = {},
+): Promise<Reply> {
+  const old = committed(s, m);
+  const result = empty(s, m);
+  const dir = join(s.rounds, m.round);
+  const manual = options.manual;
+  if (manual) {
+    check(
+      !s.closed && manual.round === m.round,
+      "対象の回を明示してください。",
+    );
+    check(manual.source.trim(), "本人の明示連絡の出典を指定してください。");
+  }
+  try {
+    if (old && (!stat(s.shared) || !stat(join(directory(s.shared), m.round))))
+      return old;
+    // Do not hold two copies of an entire round during the stability check.
+    const first = snapshot(s, m);
+    if (
+      old &&
+      old.fingerprint === first.fingerprint &&
+      (!manual || old.decision === manual.decision) &&
+      !(
+        options.trustMarker &&
+        first.entries.has("approved.txt") &&
+        !old.decision &&
+        s.ids.at(-1) === m.round
+      )
+    )
+      return old;
+    const idle =
+      first.entries.size > 0 &&
+      m.images.every(
+        (img) => first.entries.get(img.name)?.digest === img.hash,
+      ) &&
+      [...first.entries.keys()].every(
+        (name) =>
+          [
+            "00-index.txt",
+            "round.json",
+            "done-template.txt",
+            "approve-template.txt",
+          ].includes(name) || m.images.some((img) => img.name === name),
+      );
+    if (idle && !manual && !old) return result;
+    const stable = first.stable;
+    first.entries.clear();
+    await delay(250);
+    const current = snapshot(s, m);
+    check(
+      stable === current.stable,
+      "保存中です。完了後に再度 pull してください。",
+    );
+    const attachments = new Map<string, Buffer>();
+    for (const [n, img] of m.images.entries()) {
+      const screen = result.screens[n]!;
+      const copy = current.entries.get(img.name);
+      check(copy, "共有画像がありません: " + img.name);
+      const other = current.entries.get(marked(img.name));
+      const changed = copy.digest !== img.hash;
+      const separate = other && other.digest !== img.hash;
+      check(
+        !(changed && separate),
+        "上書きと別名の両方が変更されています: " + img.name,
+      );
+      if (changed || separate) {
+        const name = changed ? img.name : marked(img.name);
+        const data = current.entries.get(name)!.data;
+        const { width, height } = png(data, name);
+        check(
+          width === img.width && height === img.height,
+          "原本と寸法が異なります: " + name,
+        );
+        attachments.set(marked(img.name), data);
+        screen.annotated = join("exchange", s.id, m.round, name);
+      }
+      const comment = stem(img) + ".txt",
+        voice = stem(img) + ".m4a";
+      const text = current.entries.get(comment)?.data,
+        audio = current.entries.get(voice)?.data;
+      if (text) {
+        const content = new TextDecoder("utf-8", { fatal: true })
+          .decode(text)
+          .trim();
+        if (content) {
+          screen.comments.push(content);
+          attachments.set(comment, text);
+        }
+      }
+      if (audio) {
+        check(
+          audio.length > 12 && audio.toString("ascii", 4, 8) === "ftyp",
+          "音声ファイルを確認してください: " + voice,
+        );
+        screen.audio.push(join("exchange", s.id, m.round, voice));
+        attachments.set(voice, audio);
+      }
+    }
+    const done = current.entries.get("done.txt"),
+      approved = current.entries.get("approved.txt");
+    check(
+      !(done && approved),
+      "done.txt と approved.txt が競合しています。本人に確認してください。",
+    );
+    const marker = approved ? "approved" : done ? "changes_requested" : null;
+    if (marker)
+      check(
+        (approved ?? done)!.data.toString() === stamp(m, marker),
+        "別の回または不正な判定ファイルです。正しいテンプレートを使用してください。",
+      );
+    if (manual && marker)
+      check(
+        manual.decision === marker,
+        "本人の連絡と判定ファイルが一致しません。",
+      );
+    const seen = current.entries.get("seen.txt");
+    if (seen)
+      check(
+        seen.data.toString().trim() === m.token,
+        "seen.txt の対象が異なります。",
+      );
+    let decision = manual?.decision ?? marker;
+    if (decision === "approved") {
+      const reason =
+        s.ids.at(-1) !== m.round || revision(s.root) !== m.revision
+          ? "対象版が変わっています。現版には承認を適用できません。"
+          : options.record && !manual && !options.trustMarker
+            ? "本人専用の共有なら --trust-marker、別経路で確認した場合は approve を使用してください。"
+            : null;
+      if (reason) {
+        check(!manual && attachments.size > 0, reason);
+        result.warnings.push(reason);
+        decision = null;
+      }
+    }
+    result.state =
+      attachments.size || decision === "changes_requested"
+        ? "feedback"
+        : seen || decision
+          ? "seen"
+          : "unseen";
+    if (!decision && !attachments.size)
+      return old
+        ? {
+            ...old,
+            warnings: [
+              "共有側で添付が取り除かれました。確定履歴を表示します。",
+            ],
+          }
+        : result;
+    result.pending = attachments.size || 1;
+    if (!options.record) return result;
+    if (
+      old &&
+      old.fingerprint === current.fingerprint &&
+      old.decision === decision
+    )
+      return old;
+    const replies = directory(join(dir, "replies"), true);
+    const temp = fs.mkdtempSync(join(replies, ".pending-"));
+    try {
+      const number =
+        fs.readdirSync(replies).filter((n) => /^reply-\d+$/.test(n)).length + 1;
+      const id = "reply-" + String(number).padStart(3, "0");
+      const target = join(roundPath(s, m.round), "replies", id);
+      for (const [name, bytes] of attachments) {
+        const dest = join(temp, name);
+        fs.writeFileSync(dest, bytes, { flag: "wx" });
+        check(hash(read(dest)) === hash(bytes), "コピーの検証に失敗しました。");
+      }
+      check(
+        snapshot(s, m).stable === current.stable,
+        "取り込み中にファイルが変更されました。再試行してください。",
+      );
+      for (const [i, screen] of result.screens.entries()) {
+        const img = m.images[i]!;
+        if (screen.annotated) screen.annotated = join(target, marked(img.name));
+        if (screen.audio.length)
+          screen.audio = [join(target, stem(img) + ".m4a")];
+      }
+      const reply: Reply = {
+        ...result,
+        reply_id: s.id + "-" + m.round + "-" + id,
+        decision,
+        source:
+          manual?.source ??
+          (approved ? "approved.txt" : done ? "done.txt" : "files"),
+        pending: 0,
+        fingerprint: current.fingerprint,
+        confirmed_at: new Date().toISOString(),
+      };
+      write(join(temp, "reply.json"), reply);
+      fs.renameSync(temp, join(replies, id));
+      return { ...reply, fresh: true };
+    } finally {
+      fs.rmSync(temp, { recursive: true, force: true });
+    }
+  } catch (error) {
+    const warning = error instanceof Error ? error.message : String(error);
+    return {
+      ...(old ?? empty(s, m)),
+      error: warning,
+      warnings: [warning],
+      pending: 1,
+    };
+  }
+}
+
+// A late reply belongs to the post it was drawn on, even if a newer post exists.
+export function conversation(s: Context, results: Reply[]) {
+  const turns = results.map((result) => {
+    const m = manifest(s, result.round);
+    const folder = join(s.rounds, m.round, "replies");
+    const replies = stat(folder)
+      ? fs
+          .readdirSync(directory(folder))
+          .filter((id) => /^reply-\d+$/.test(id))
+          .sort((a, b) => a.localeCompare(b, "en", { numeric: true }))
+          .map((id) => {
+            const reply = json<Reply>(
+              join(directory(join(folder, id)), "reply.json"),
+            );
+            return {
+              id: reply.reply_id,
+              created: reply.confirmed_at,
+              source: reply.source,
+              decision: reply.decision,
+              screens: reply.screens.filter(
+                (i) => i.annotated || i.comments.length || i.audio.length,
+              ),
+            };
+          })
+      : [];
+    return {
+      round: m.round,
+      title: m.title,
+      message: m.message,
+      created: m.created,
+      revision: m.revision,
+      state: result.state,
+      images: m.images.map((image, i) => ({
+        id: image.id,
+        caption: image.caption,
+        change: image.change,
+        original: result.screens[i]!.original,
+      })),
+      replies,
+    };
+  });
+  return { project: s.project, session: s.id, turns };
+}
