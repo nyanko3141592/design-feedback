@@ -1,5 +1,28 @@
-# apps/ipad
+# Design Feedback for iPad
 
-Plan B native client (Sill-type): iPad app using PencilKit, paired with apps/server
-over Tailscale, no third-party relay. Built only if the Phase 0 gate shows the browser
-canvas is not good enough for Apple Pencil. Status: design phase, not started.
+Open a conversation, draw directly on a screenshot, and send it back to your coding agent. No web server or review account is required. The app reads the Mac CLI's exchange folders using the iPadOS document picker.
+
+## Build
+
+Use Xcode with an iOS 17 or later destination, and XcodeGen. From this directory run:
+
+```sh
+xcodegen generate
+open DesignFeedback.xcodeproj
+```
+
+Select the DesignFeedback scheme. For a physical device, select your own signing team and an available bundle identifier. The generated project stays local. Run Product → Test for exchange and drawing tests.
+
+## Connect
+
+1. On the Mac, follow the [CLI walkthrough](../../README.md). Share only the target project's `.feedback/exchange/` over SMB. Use an account with read/write access and restrict the share to your intended devices.
+2. On iPad, connect to Tailscale. In Files, connect to the Mac using `smb://<tailnet-name>`. Sign in and verify that the shared folder allows reading and writing.
+3. In Design Feedback, tap the folder button and select the shared root containing the session folders. Repeat for other projects. The app stores folder bookmarks locally. If the provider revokes access, reconnect in Files and reselect the folder.
+4. Tap a screenshot to mark that post as seen. Draw with Apple Pencil, or enable finger drawing. Use the original toggle to compare. Add text or record a voice note if needed. Tap **返信を送る** to write the reply beside the image.
+5. On the Mac, run `design-feedback pull --json` in the same conversation. Inspect `conversation.turns` for the image and its replies.
+
+The app refreshes on launch, foreground entry, manual refresh and every 30 seconds while active. It does not continuously poll in the background. A successful save means the file provider accepted a read-back. Network synchronization can follow later. If a write fails, keep the editor open and retry. Unsaved drawings do not survive app termination. Each screen has one current PNG, text and audio slot. The CLI archives versions it has collected.
+
+## Testing boundaries
+
+Simulator tests cover a local exchange folder, drawing at display scale and exporting at original size, conflict handling and incomplete posts. Bookmark persistence, SMB read/write and rename behavior, actual Pencil latency, pressure, palm rejection and microphone recording need a device check. No provisioning profile, server credentials or personal screenshots ship with this project.

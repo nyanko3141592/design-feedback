@@ -4,7 +4,7 @@ A place to talk to your coding agent by drawing on screenshots.
 
 A coding agent puts screenshots in a local folder on your Mac. The reviewer can draw on a copy, leave a note, or just look. Each round has its own originals and replies. **No approval gate, hosted review service, or HTTP server.**
 
-The TypeScript CLI and file protocol are implemented. The planned iPad app will collect rounds automatically. Today you can test the same exchange using Files and Markup over SMB, or just two Finder windows.
+The [native iPad app](apps/ipad/README.md) collects posts over a shared folder, displays conversations and lets you reply with PencilKit, text or audio. Files and Markup work as a fallback. The Mac CLI never waits for a reply unless you ask it to.
 
 ## Try a round
 
@@ -74,7 +74,7 @@ pnpm --silent design-feedback --help
 
 - [Core](packages/core/) owns sessions, snapshots, and the exchange format.
 - [CLI](packages/cli/) exposes the agent workflow.
-- [Features](docs/FEATURES.md) and [design](docs/DESIGN.md) describe the file contract and planned native iPad experience.
-- `apps/ipad` is planned. `apps/server` and `apps/web` are optional future extensions.
+- [Features](docs/FEATURES.md) and [design](docs/DESIGN.md) describe the file contract and native iPad experience.
+- `apps/ipad` contains the native SwiftUI client. `apps/server` and `apps/web` are optional future extensions.
 
 [MIT](LICENSE)
