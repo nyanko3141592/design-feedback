@@ -1,3 +1,4 @@
+import { messages, type Entry as NativeEntry } from "./messages.js";
 import * as fs from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -39,13 +40,13 @@ export function manifest(s: Context, id?: string) {
   const key = id ?? s.ids.at(-1);
   check(
     key && s.ids.includes(key),
-    "ラウンドが見つかりません。status で対象を確認してください。",
+    "投稿が見つかりません。status で対象を確認してください。",
   );
   const dir = directory(join(s.rounds, key));
   const m = json<Manifest>(join(dir, "manifest.json"));
   check(
     m.session === s.id && m.round === key,
-    "セッションまたはラウンドが一致しません。",
+    "会話または投稿が一致しません。",
   );
   return m;
 }
@@ -76,6 +77,8 @@ export interface Reply {
   confirmed_at?: string;
   error?: string;
   fresh: boolean;
+  new_ids?: string[];
+  messages?: NativeEntry[];
 }
 function empty(s: Context, m: Manifest): Reply {
   return {
@@ -142,7 +145,12 @@ function snapshot(s: Context, m: Manifest) {
   }
   let total = 0;
   for (const name of fs.readdirSync(dir).sort()) {
-    if (name.startsWith(".") || name.endsWith(".tmp") || name.endsWith("~"))
+    if (
+      name === "messages" ||
+      name.startsWith(".") ||
+      name.endsWith(".tmp") ||
+      name.endsWith("~")
+    )
       continue;
     check(known.has(name), "未対応の添付を確認してください: " + name);
     const path = join(dir, name),
@@ -185,7 +193,7 @@ function snapshot(s: Context, m: Manifest) {
   };
 }
 type Request = { decision: Decision; source: string; round: string };
-export async function inspect(
+async function inspectFlat(
   s: Context,
   m: Manifest,
   options: { record?: boolean; manual?: Request; trustMarker?: boolean } = {},
@@ -228,11 +236,22 @@ export async function inspect(
           [
             "00-index.txt",
             "round.json",
+            "seen.txt",
             "done-template.txt",
             "approve-template.txt",
           ].includes(name) || m.images.some((img) => img.name === name),
       );
-    if (idle && !manual && !old) return result;
+    if (idle && !manual && !old) {
+      const seen = first.entries.get("seen.txt");
+      if (seen) {
+        check(
+          seen.data.toString().trim() === m.token,
+          "seen.txt の対象が異なります。",
+        );
+        result.state = "seen";
+      }
+      return result;
+    }
     const stable = first.stable;
     first.entries.clear();
     await delay(250);
@@ -396,6 +415,38 @@ export async function inspect(
   }
 }
 
+export async function inspect(
+  s: Context,
+  m: Manifest,
+  options: Parameters<typeof inspectFlat>[2] = {},
+): Promise<Reply> {
+  const result = await inspectFlat(s, m, options);
+  result.new_ids =
+    result.fresh &&
+    result.reply_id &&
+    result.screens.some(
+      (i) => i.annotated || i.comments.length || i.audio.length,
+    )
+      ? [result.reply_id]
+      : [];
+  const history = messages(s, m, result, !!options.record);
+  result.messages = history;
+  const last = history.at(-1);
+  if (last) {
+    result.state = "feedback";
+    result.fresh = result.new_ids.length > 0;
+    if (!result.confirmed_at || result.confirmed_at < last.created) {
+      result.reply_id = last.id;
+      result.confirmed_at = last.created;
+      result.source = last.source;
+      result.screens = result.screens.map(
+        (screen) => last.screens.find((i) => i.id === screen.id) ?? screen,
+      );
+    }
+  }
+  return result;
+}
+
 // A late reply belongs to the post it was drawn on, even if a newer post exists.
 export function conversation(s: Context, results: Reply[]) {
   const turns = results.map((result) => {
@@ -422,6 +473,8 @@ export function conversation(s: Context, results: Reply[]) {
           })
       : [];
     return {
+      session: s.id,
+      branch: s.branch,
       round: m.round,
       title: m.title,
       message: m.message,
@@ -434,7 +487,10 @@ export function conversation(s: Context, results: Reply[]) {
         change: image.change,
         original: result.screens[i]!.original,
       })),
-      replies,
+      replies: [
+        ...replies.filter((r) => r.screens.length),
+        ...(result.messages ?? []),
+      ].sort((a, b) => (a.created ?? "").localeCompare(b.created ?? "")),
     };
   });
   return { project: s.project, session: s.id, turns };

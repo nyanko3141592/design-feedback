@@ -1,3 +1,4 @@
+import { randomUUID, createHash } from "node:crypto";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
@@ -262,4 +263,81 @@ test("wait exits on new feedback without a decision, and close retains outstandi
   assert.equal(run("wait", "-s", "demo", "--timeout", "0").code, 3);
   ok("close", "--yes", "-s", "demo");
   assert.equal(ok("pull", "-s", "demo").reply_id, reply.reply_id);
+});
+
+test("inbox keeps multiple drawings before pull, in the project timeline across branches", (t) => {
+  const { start, ok, run, git, file } = fixture(t, true);
+  const a = start();
+  const time = Date.now() + 60000;
+  const send = (n) => {
+    const id = randomUUID();
+    const dir = join(a.path, "messages", id);
+    fs.mkdirSync(dir, { recursive: true });
+    const ink = image(n);
+    fs.writeFileSync(join(dir, "ink.png"), ink);
+    const receipt = {
+      schema: 1,
+      id,
+      token: a.manifest.token,
+      created: new Date(time + n).toISOString(),
+      screen: "home",
+      files: { "ink.png": createHash("sha256").update(ink).digest("hex") },
+    };
+    fs.writeFileSync(join(dir, "message.json"), JSON.stringify(receipt));
+    return dir;
+  };
+  ok("push", "-s", "quiet", "1-home.png");
+  ok("push", "-s", "demo", "1-home.png", "-m", "次の投稿");
+  send(3);
+  send(1);
+  assert.equal(ok("status", "-s", "demo").rounds[0].pending, 2);
+  git("checkout", "-q", "-b", "other");
+  ok("push", "-m", "別ブランチで続きを作成中");
+  assert.equal(run("status", "-s", "demo").code, 1);
+
+  const r = ok("pull");
+  assert.equal(r.conversations.length, 1);
+  assert.equal(r.new_replies.length, 2);
+  const thread = r.conversations[0];
+  assert.equal(thread.turns.length, 4);
+  assert.equal(thread.timeline.filter((t) => t.role === "human").length, 2);
+  assert.equal(thread.turns.at(-1).branch, "other");
+  assert.deepEqual(
+    thread.timeline.map((e) => e.role),
+    ["agent", "agent", "agent", "agent", "human", "human"],
+  );
+  const [first, next] = thread.turns.filter(
+    (t) => t.session === a.manifest.session,
+  );
+  assert.equal(next.message, "次の投稿");
+  assert.equal(next.replies.length, 0);
+  assert.deepEqual(
+    first.replies.map(
+      (x) =>
+        PNG.sync.read(
+          fs.readFileSync(file(".feedback", x.screens[0].annotated)),
+        ).data[0],
+    ),
+    [1, 3],
+  );
+  assert.deepEqual(ok("pull").new_replies, []);
+  const broken = send(5);
+  fs.writeFileSync(join(broken, "ink.png"), image(6));
+  send(7);
+  const partial = run("pull");
+  assert.equal(partial.code, 2);
+  assert.equal(partial.issues.length, 1);
+  assert.equal(partial.new_replies.length, 1);
+  fs.writeFileSync(join(broken, "ink.png"), image(5));
+  assert.equal(ok("pull").conversations[0].turns[0].replies.length, 4);
+});
+
+test("text posts keep the previous image reference and never close the conversation", (t) => {
+  const { start, ok } = fixture(t);
+  start();
+  const call = (...args) => ok("-s", "demo", ...args);
+  assert.deepEqual(call("push", "-m", "ここを直します").manifest.images, []);
+  const next = call("push", "1-home.png");
+  assert.equal(next.manifest.images[0].change, "同一");
+  assert.equal(call("pull").conversation.turns.length, 3);
 });

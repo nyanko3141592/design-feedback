@@ -111,6 +111,7 @@ struct InkLayer: UIViewRepresentable {
 struct Editor: View {
   let item: Picture
   let exchange: Exchange
+  let sent: (String) -> Void
   @Environment(\.dismiss) private var dismiss
   @StateObject private var sketch = Sketch()
   @StateObject private var voice = Voice()
@@ -121,11 +122,12 @@ struct Editor: View {
   @State private var original = false
   @State private var text = ""
   @State private var error: String?
+  @State private var replyID = UUID()
   @State private var busy = false
   @State private var confirm = false
   var changed: Bool {
     sketch.hasInk || voice.data != nil || voice.recording
-      || (text != baseline?.text && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+      || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
 
   var body: some View {
@@ -219,7 +221,7 @@ struct Editor: View {
         picture.size.height == CGFloat(item.screen.height)
       else { throw ExchangeError.invalid }
       baseline = result
-      text = result.text
+
       image = picture
       if !item.turn.seen { try await exchange.seen(item) }
     } catch { self.error = error.localizedDescription }
@@ -233,8 +235,9 @@ struct Editor: View {
       let ink = sketch.hasInk ? sketch.render(image) : nil
       if sketch.hasInk && ink == nil { throw ExchangeError.invalid }
       try await exchange.save(
-        item, baseline: baseline, ink: ink, text: text == baseline.text ? nil : text,
-        audio: voice.data)
+        item, baseline: baseline, ink: ink, text: text,
+        audio: voice.data, id: replyID)
+      sent(replyID.uuidString.lowercased())
       dismiss()
     } catch { self.error = error.localizedDescription }
   }

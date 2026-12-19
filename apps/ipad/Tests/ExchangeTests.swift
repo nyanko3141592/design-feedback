@@ -20,7 +20,7 @@ final class ExchangeTests: XCTestCase {
     let hash = SHA256.hash(data: image).map { String(format: "%02x", $0) }.joined()
     let json = """
       {"schema":1,"project":{"id":"sample","name":"Demo"},"session":"demo","round":"r001","token":"nonce",
-      "title":"Home","message":"First post","created":"2026-12-19T00:00:00.000Z",
+      "title":"Home","message":"First post","created":"2020-12-19T00:00:00.000Z",
       "images":[{"name":"1-home.png","id":"home","caption":"Home","hash":"\(hash)","width":300,"height":600,"change":"追加"}]}
       """
     try Data(json.utf8).write(to: dir.appending(path: "round.json"))
@@ -61,17 +61,28 @@ final class ExchangeTests: XCTestCase {
     let sample = image.cgImage!.cropping(to: CGRect(x: 120, y: 200, width: 1, height: 1))!
     context.draw(sample, in: CGRect(x: 0, y: 0, width: 1, height: 1))
     XCTAssertGreaterThan(pixel[0], pixel[1])
-    try await exchange.save(picture, baseline: input, ink: png, text: "ここを大きく", audio: nil)
-    let after = try await exchange.open(picture)
+    let request = UUID()
+    for _ in 0..<2 {
+      try await exchange.save(
+        picture, baseline: input, ink: png, text: "ここを大きく", audio: nil, id: request)
+    }
+    try await exchange.save(picture, baseline: input, ink: nil, text: "もう少し右", audio: nil)
+    let refreshed = try await exchange.scan(root)
+    let post = refreshed.turns[0]
+    XCTAssertFalse(post.unread)
+    XCTAssertEqual(post.messages.count, 2)
+    let annotated = try XCTUnwrap(post.messages.first { $0.files["ink.png"] != nil })
+    let after = try await exchange.open(
+      Picture(turn: post, screen: picture.screen, message: annotated))
     XCTAssertEqual(after.original, original)
     XCTAssertEqual(after.annotation, png)
     XCTAssertEqual(after.text, "ここを大きく")
-    let refreshed = try await exchange.scan(root)
-    XCTAssertFalse(refreshed.turns[0].unread)
-    XCTAssertTrue(refreshed.turns[0].replies.contains("home"))
+    let clean = try await exchange.open(picture)
+    XCTAssertNil(clean.annotation)
     do {
-      try await exchange.save(picture, baseline: input, ink: nil, text: "古い編集", audio: nil)
-      XCTFail("Stale editor overwrote another reply")
+      try await exchange.save(
+        picture, baseline: input, ink: nil, text: "変更", audio: nil, id: request)
+      XCTFail("Overwrote an existing message")
     } catch ExchangeError.conflict {}
   }
 
@@ -112,5 +123,27 @@ final class ExchangeTests: XCTestCase {
     XCTAssertEqual(scan.turns.map { $0.unread }, [true, false])
     let repeated = try await exchange.scan(root)
     XCTAssertEqual(repeated.turns.map { $0.id }, scan.turns.map { $0.id })
+  }
+
+  func testLateReplyFollowsTextPostAcrossSessions() async throws {
+    let (root, dir, _) = try fixture()
+    let exchange = Exchange()
+    let first = try await exchange.scan(root).turns[0]
+    let picture = Picture(turn: first, screen: first.post.images[0])
+    let next = root.appending(path: "second/r001")
+    try FileManager.default.createDirectory(at: next, withIntermediateDirectories: true)
+    var post = try XCTUnwrap(
+      JSONSerialization.jsonObject(with: Data(contentsOf: dir.appending(path: "round.json")))
+        as? [String: Any])
+    post["session"] = "second"
+    post["images"] = []
+    post["created"] = "2020-12-19T00:00:01.000Z"
+    try JSONSerialization.data(withJSONObject: post).write(to: next.appending(path: "round.json"))
+    let input = try await exchange.open(picture)
+    try await exchange.save(picture, baseline: input, ink: nil, text: "最初の画面について", audio: nil)
+    let events = TimelineItem.history(try await exchange.scan(root).turns)
+    XCTAssertEqual(events.map { $0.turn.post.session }, ["demo", "second", "demo"])
+    XCTAssertEqual(events.last?.message?.screen, "home")
+    XCTAssertEqual(Set(events.map(\.id)).count, 3)
   }
 }

@@ -66,7 +66,7 @@ final class Inbox: ObservableObject {
       for root in roots {
         do {
           let result = try await exchange.scan(root)
-          if result.skipped > 0 { issues.append("読み込み待ちの投稿が \(result.skipped) 件あります。") }
+          if result.skipped > 0 { issues.append("読み込み待ちの投稿・返信が \(result.skipped) 件あります。") }
           for turn in result.turns where seen.insert(turn.id).inserted { next.append(turn) }
         } catch {
           issues.append(root.lastPathComponent + " に接続できません。接続を確認して再読み込みしてください。")
@@ -86,34 +86,22 @@ struct Conversations: View {
   @Environment(\.scenePhase) private var phase
   @State private var selection: String?
   @State private var editor: Picture?
+  @State private var sent: String?
   @State private var picking = false
   @State private var settings = false
   private var threads: [Turn] {
     var keys = Set<String>()
-    return inbox.turns.filter { keys.insert($0.post.thread).inserted }
-  }
-  private var projectIDs: [String] {
-    var keys = Set<String>()
-    return threads.compactMap {
-      keys.insert($0.post.project.id).inserted ? $0.post.project.id : nil
-    }
+    return inbox.turns.filter { keys.insert($0.post.project.id).inserted }
   }
   var body: some View {
     NavigationSplitView {
       List(selection: $selection) {
         if let notice = inbox.notice { Text(notice).foregroundStyle(.orange).font(.callout) }
-        ForEach(projectIDs, id: \.self) { project in
-          let projectThreads = threads.filter { $0.post.project.id == project }
-          Section(projectThreads.first?.post.project.name ?? "") {
-            ForEach(projectThreads) { turn in
-              let count = inbox.turns.filter { $0.post.thread == turn.post.thread && $0.unread }
-                .count
-              VStack(alignment: .leading, spacing: 5) {
-                Text(turn.post.title).font(.headline)
-                Text(turn.post.message).lineLimit(2).font(.subheadline).foregroundStyle(.secondary)
-              }.padding(.vertical, 6).badge(count).tag(turn.post.thread)
-            }
-          }
+        ForEach(threads) { turn in
+          VStack(alignment: .leading, spacing: 6) {
+            Text(turn.post.project.name).font(.headline)
+            Text(turn.post.message).lineLimit(2).font(.subheadline).foregroundStyle(.secondary)
+          }.padding(.vertical, 6).tag(turn.post.project.id)
         }
         if threads.isEmpty {
           Button("交換フォルダを追加", systemImage: "folder.badge.plus") { picking = true }
@@ -136,19 +124,34 @@ struct Conversations: View {
         }
       }
     } detail: {
-      if let current = threads.first(where: { $0.post.thread == selection }) ?? threads.first {
-        let items = inbox.turns.filter { $0.post.thread == current.post.thread }
-        ScrollView {
-          LazyVStack(alignment: .leading, spacing: 32) {
-            ForEach(items.reversed()) { turn in
-              TurnCard(turn: turn, exchange: inbox.exchange) { editor = $0 }
+      if let current = threads.first(where: { $0.post.project.id == selection }) ?? threads.first {
+        let items = TimelineItem.history(
+          inbox.turns.filter { $0.post.project.id == current.post.project.id })
+        ScrollViewReader { proxy in
+          ScrollView {
+            LazyVStack(alignment: .leading, spacing: 32) {
+              ForEach(items) { event in
+                if let message = event.message {
+                  ReplyCard(turn: event.turn, message: message, exchange: inbox.exchange) {
+                    editor = $0
+                  }
+                } else {
+                  TurnCard(turn: event.turn, exchange: inbox.exchange) { editor = $0 }
+                }
+              }
+            }.padding(28)
+          }
+          .defaultScrollAnchor(items.count == 1 ? .top : .bottom)
+          .onChange(of: items.map(\.id)) { _, ids in
+            if let sent, ids.contains(sent) {
+              withAnimation { proxy.scrollTo(sent, anchor: .bottom) }
+              self.sent = nil
             }
-          }.padding(28)
+          }
         }
-        .defaultScrollAnchor(items.count == 1 ? .top : .bottom)
-        .id(current.post.thread)
+        .id(current.post.project.id)
         .background(Color(uiColor: .systemGroupedBackground))
-        .navigationTitle(current.post.title)
+        .navigationTitle(current.post.project.name)
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await inbox.refresh() }
       } else {
@@ -190,7 +193,7 @@ struct Conversations: View {
       }
     }
     .fullScreenCover(item: $editor, onDismiss: { Task { await inbox.refresh() } }) { item in
-      Editor(item: item, exchange: inbox.exchange)
+      Editor(item: item, exchange: inbox.exchange) { sent = item.turn.id + "/" + $0 }
     }
     .task(id: phase) {
       guard phase == .active else { return }
@@ -210,7 +213,7 @@ struct TurnCard: View {
     VStack(alignment: .leading, spacing: 12) {
       HStack {
         Image(systemName: "terminal.fill").foregroundStyle(.indigo)
-        Text(turn.post.round).font(.headline.monospacedDigit())
+        Text("エージェント").font(.headline)
         if let date = try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(
           turn.post.created)
         {
@@ -218,28 +221,58 @@ struct TurnCard: View {
             .font(.subheadline)
         }
         Spacer()
-        if turn.unread {
-          Text("新着").foregroundStyle(.indigo).bold()
-        } else if !turn.replies.isEmpty {
-          Label("返信済み", systemImage: "pencil.line").foregroundStyle(.secondary)
-        } else {
-          Text("見た").foregroundStyle(.secondary)
-        }
+        Text(turn.post.title).lineLimit(1).foregroundStyle(.secondary)
       }
       Text(turn.post.message).font(.title3)
-      ScrollView(.horizontal, showsIndicators: false) {
-        LazyHStack(alignment: .top, spacing: 16) {
-          ForEach(turn.post.images) { screen in
-            let item = Picture(turn: turn, screen: screen)
-            Button {
-              open(item)
-            } label: {
-              PreviewTile(item: item, exchange: exchange)
-            }.buttonStyle(.plain).accessibilityIdentifier(
-              "post-" + turn.post.round + "-" + screen.id)
+      if !turn.post.images.isEmpty {
+        ScrollView(.horizontal, showsIndicators: false) {
+          LazyHStack(alignment: .top, spacing: 16) {
+            ForEach(turn.post.images) { screen in
+              let item = Picture(turn: turn, screen: screen)
+              Button {
+                open(item)
+              } label: {
+                PreviewTile(item: item, exchange: exchange)
+              }.buttonStyle(.plain).accessibilityIdentifier(
+                "post-" + turn.post.round + "-" + screen.id)
+            }
           }
         }
       }
+    }
+  }
+}
+
+struct ReplyCard: View {
+  let turn: Turn
+  let message: Message
+  let exchange: Exchange
+  let open: (Picture) -> Void
+  var body: some View {
+    if let screen = turn.post.images.first(where: { $0.id == message.screen }) {
+      let item = Picture(turn: turn, screen: screen, message: message)
+      VStack(alignment: .trailing, spacing: 8) {
+        HStack {
+          Image(systemName: "pencil.line")
+          Text("あなた").bold()
+          if let time = try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(
+            message.created)
+          {
+            Text(time, format: .dateTime.month().day().hour().minute()).font(.subheadline)
+          }
+        }.foregroundStyle(.indigo)
+        Label(turn.post.message, systemImage: "arrowshape.turn.up.left").lineLimit(2).font(.callout)
+          .foregroundStyle(.secondary)
+        Button {
+          open(item)
+        } label: {
+          PreviewTile(item: item, exchange: exchange)
+        }
+        .buttonStyle(.plain).padding(12).background(
+          .indigo.opacity(0.09), in: .rect(cornerRadius: 18)
+        )
+        .accessibilityIdentifier("reply-" + message.id)
+      }.frame(maxWidth: .infinity, alignment: .trailing)
     }
   }
 }
@@ -253,28 +286,30 @@ struct PreviewTile: View {
   @State private var hasAudio = false
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
-      ZStack {
-        RoundedRectangle(cornerRadius: 14).fill(Color(uiColor: .secondarySystemGroupedBackground))
-        if let image {
-          Image(uiImage: image).resizable().scaledToFit().clipShape(.rect(cornerRadius: 10))
-            .padding(8)
-        } else if failed {
-          Label("開いて再試行", systemImage: "arrow.clockwise")
-        } else {
-          ProgressView()
-        }
-      }.frame(width: 220, height: 384)
+      if item.message == nil || item.message?.files["ink.png"] != nil {
+        ZStack {
+          RoundedRectangle(cornerRadius: 14).fill(Color(uiColor: .secondarySystemGroupedBackground))
+          if let image {
+            Image(uiImage: image).resizable().scaledToFit().clipShape(.rect(cornerRadius: 10))
+              .padding(8)
+          } else if failed {
+            Label("開いて再試行", systemImage: "arrow.clockwise")
+          } else {
+            ProgressView()
+          }
+        }.frame(width: 220, height: 384)
+      }
       HStack {
         Text(item.screen.caption).font(.headline).lineLimit(1)
         Spacer()
-        if item.turn.replies.contains(item.screen.id) {
+        if item.message != nil {
           Image(systemName: "pencil.circle.fill").foregroundStyle(.indigo)
         } else {
           Text(item.screen.change).font(.caption).foregroundStyle(.secondary)
         }
       }.frame(width: 220)
       if !note.isEmpty {
-        Text(note).font(.callout).lineLimit(3).multilineTextAlignment(.leading)
+        Text(note).font(.callout).multilineTextAlignment(.leading)
           .frame(width: 200, alignment: .leading).padding(10).background(
             .indigo.opacity(0.1), in: .rect(cornerRadius: 12))
       }
@@ -282,9 +317,11 @@ struct PreviewTile: View {
     }
     .task(id: item.id + item.turn.replyVersion) {
       do {
-        image = UIImage(data: try await exchange.thumbnail(item))
-        failed = image == nil
-        if item.turn.replies.contains(item.screen.id) {
+        if item.message == nil || item.message?.files["ink.png"] != nil {
+          image = UIImage(data: try await exchange.thumbnail(item))
+          failed = image == nil
+        }
+        if item.message != nil {
           let details = try await exchange.summary(item)
           note = details.text
           hasAudio = details.audio

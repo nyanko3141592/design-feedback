@@ -4,6 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import {
   init,
   session,
+  sessions,
   projectRoot,
   push,
   conversation,
@@ -20,14 +21,17 @@ const app = new Command()
   .name("design-feedback")
   .version("0.1.0")
   .description(
-    "画面を投稿して、手書きで会話する。返信を待たずに作業を続けられます。",
+    "会話に入り込んで、画像でフィードバックする。投稿後も作業を続けられます。",
   )
   .option(
     "-C, --project <path>",
     "対象プロジェクトのルート（既定は現在地）",
     ".",
   )
-  .option("-s, --session <name>", "会話名（Git 外では必須）")
+  .option(
+    "-s, --session <name>",
+    "話題名（pull で省略するとプロジェクト全体を検索）",
+  )
   .option("--json", "結果を JSON で出力")
   .showHelpAfterError("design-feedback --help で使い方を確認できます。")
   .addHelpText(
@@ -37,7 +41,8 @@ const app = new Command()
   design-feedback init                  変更予定を確認
   design-feedback init --yes            初期化
   design-feedback push 1-home.png -t 一覧 -m 余白を確認
-  design-feedback pull --json           返信の確認・再取得
+  design-feedback push -m 位置を調整中です
+  design-feedback pull --json           会話と新しい返信を読む
 
 共有するのは .feedback/exchange/ だけです。
 各操作の詳細は design-feedback <command> --help を参照してください。`,
@@ -55,7 +60,7 @@ app
   .description("導入予定を表示。--yes で適用")
   .option("--yes", "表示された構成を作成")
   .option("--name <name>", "プロジェクト表示名")
-  .option("--agents", "AGENTS.md にローカルレビュー手順を追記")
+  .option("--agents", "AGENTS.md に投稿と返信の手順を追記")
   .action((opts) => {
     const info = init(root(), opts);
     print(
@@ -75,10 +80,10 @@ app
 app
   .command("push")
   .option("--markers", "任意の意思表示用テンプレートを追加")
-  .description("番号付き PNG を投稿（外部送信なし）")
+  .description("画像や文章を投稿。文章のみなら -m を指定")
   .argument("[png...]", "例: 1-home.png 2-detail.png")
   .option("-t, --title <title>", "一覧のタイトル")
-  .option("-m, --message <text>", "本人に確認してほしい点")
+  .option("-m, --message <text>", "投稿に添えるメッセージ")
   .option("-c, --caption <file=text>", "画像ごとの説明（繰り返し可）", append)
   .option("--drop <name>", "前回から外すファイル名（繰り返し可）", append)
   .option("--expect <name>", "必須のファイル名（繰り返し可）", append)
@@ -93,71 +98,164 @@ app
       result.notice +
         "\n" +
         result.path +
-        "\n確認後は design-feedback pull で回収できます。",
+        "\n作業を続けられます。返信は design-feedback pull で読めます。",
     );
   });
 type Result = Awaited<ReturnType<typeof inspect>>;
-function report(rounds: Result[], s: ReturnType<typeof context>) {
-  const thread = conversation(s, rounds);
-  const latest = rounds.at(-1)!;
-  const lines = rounds.flatMap((reply, n) => {
-    const post = thread.turns[n]!;
-    const label = { unseen: "未見", seen: "見た", feedback: "FBあり" }[
-      reply.state
-    ];
-    return [
-      reply.project +
-        " / " +
-        reply.session +
-        " / " +
-        reply.round +
-        " · " +
-        label +
-        (reply.fresh ? "（新着）" : "") +
-        " · 未処理 " +
-        reply.pending +
-        (reply.closed ? " · 終了済み" : ""),
-      post.title + " — " + post.message,
-      "対象版: " + reply.revision,
-      ...reply.screens.flatMap((i) => [
-        i.id + "  " + i.original,
-        ...(i.annotated ? ["  → " + i.annotated] : []),
-        ...i.comments.map((c) => "  コメント: " + c),
-        ...i.audio.map((a) => "  音声: " + a),
-      ]),
-      ...reply.warnings.map((w) => "確認: " + w),
-      ...(reply.reply_id
-        ? [
-            "返信: " +
-              reply.reply_id +
-              " · " +
-              reply.source +
-              (reply.decision ? " · " + reply.decision : ""),
-          ]
-        : []),
-    ];
+function describe(rounds: Result[], s: ReturnType<typeof context>) {
+  const thread = { ...conversation(s, rounds), project_id: s.projectId };
+  const lines = new Map<string, string>();
+  thread.turns.forEach((post, n) => {
+    const r = rounds[n]!;
+    for (const reply of post.replies) {
+      if (reply.id)
+        lines.set(
+          reply.id,
+          [
+            "あなた → " +
+              s.target +
+              " / " +
+              post.round +
+              "「" +
+              post.message +
+              "」 · " +
+              reply.id,
+            ...reply.screens.flatMap((i) => [
+              ...(i.annotated
+                ? ["    手書き " + i.id + " → " + i.annotated]
+                : []),
+              ...i.comments.map((text) => "    " + i.id + " · " + text),
+              ...i.audio.map((path) => "    音声 " + i.id + " → " + path),
+            ]),
+          ].join("\n"),
+        );
+    }
+    lines.set(
+      post.session + "/" + post.round,
+      [
+        "エージェント · " +
+          s.target +
+          " / " +
+          post.round +
+          " · " +
+          post.title +
+          " — " +
+          post.message,
+        "対象版: " + post.branch + " · " + post.revision,
+        ...post.images.map((i) => "  " + i.caption + " · " + i.original),
+        ...(!post.replies.length || r.pending
+          ? [
+              "  " +
+                { unseen: "未見", seen: "見た", feedback: "返信あり" }[
+                  r.state
+                ] +
+                (r.pending ? " · 未取込 " + r.pending : ""),
+            ]
+          : []),
+        ...(r.decision ? ["  メモ " + r.decision] : []),
+        ...r.warnings.map((w) => "  確認: " + w),
+      ].join("\n"),
+    );
   });
+  const fresh = rounds.flatMap((r) => r.new_ids ?? []);
+  if (rounds.some((r) => r.error)) process.exitCode = 2;
+  return {
+    thread,
+    rounds,
+    fresh,
+    lines,
+  };
+}
+type Report = ReturnType<typeof describe>;
+function report(all: Report[]) {
+  const turns = all
+    .flatMap((o) => o.thread.turns)
+    .sort(
+      (a, b) =>
+        a.created.localeCompare(b.created) ||
+        a.session.localeCompare(b.session) ||
+        a.round.localeCompare(b.round, "en", { numeric: true }),
+    );
+  const timeline = turns
+    .flatMap((t) => {
+      const ref = { session: t.session, round: t.round };
+      return [
+        { ...ref, created: t.created, role: "agent", reply_id: null },
+        ...t.replies.map((r) => ({
+          ...ref,
+          role: "human",
+          created: r.created && r.created > t.created ? r.created : t.created,
+          reply_id: r.id,
+        })),
+      ];
+    })
+    .sort((a, b) => a.created.localeCompare(b.created));
+  const project = all[0]?.thread;
+  const conversations =
+    project && turns.some((t) => t.replies.length)
+      ? [
+          {
+            project: project.project,
+            project_id: project.project_id,
+            turns,
+            timeline,
+          },
+        ]
+      : [];
+  const only = all.length === 1 ? all[0] : undefined;
+  const issues = all.flatMap((o) =>
+    o.rounds
+      .filter((r) => r.error || r.pending)
+      .map((r) => ({
+        session: r.session,
+        round: r.round,
+        error: r.error,
+        pending: r.pending,
+      })),
+  );
+  const lines = new Map(all.flatMap((o) => [...o.lines]));
+  const visible =
+    only || conversations.length || issues.length
+      ? timeline.map(
+          (t) =>
+            t.created +
+            " · " +
+            lines.get(t.reply_id ?? t.session + "/" + t.round),
+        )
+      : [];
+  const fresh = all.flatMap((o) => o.fresh);
   print(
     {
-      conversation: thread,
-      ...latest,
-      rounds,
-      new_replies: rounds.filter((r) => r.fresh).map((r) => r.reply_id),
+      conversations,
+      new_replies: fresh,
+      issues,
+      ...(only
+        ? {
+            conversation: only.thread,
+            ...only.rounds.at(-1),
+            rounds: only.rounds,
+          }
+        : {}),
     },
-    lines.join("\n"),
+    visible.length
+      ? [project!.project + " · 新着返信 " + fresh.length, ...visible].join(
+          "\n\n",
+        )
+      : "返信はまだありません。",
   );
-  if (rounds.some((r) => r.error)) process.exitCode = 2;
 }
 for (const [name, description] of [
   ["status", "投稿の未見・既読・返信を確認（取り込みなし）"],
-  ["pull", "過去の投稿を含め、会話と手書き返信を取得"],
+  ["pull", "返信とプロジェクトの会話を取得。-s で現在のブランチの話題に限定"],
   ["wait", "任意で新しいフィードバックだけを待つ"],
   ["approve", "任意の承認メモを記録（次の提示には不要）"],
 ] as const) {
-  const cmd = app.command(name).description(description);
+  const cmd = app
+    .command(name, { hidden: name === "approve" || name === "wait" })
+    .description(description);
   if (name === "approve")
     cmd
-      .requiredOption("--round <id>", "本人が承認した現在の回")
+      .requiredOption("--round <id>", "本人が明示した投稿")
       .requiredOption("--source <text>", "本人の承認を確認した出典");
   else cmd.option("--round <id>", "投稿を指定（既定は会話全体）");
   if (name === "pull")
@@ -170,18 +268,32 @@ for (const [name, description] of [
       "本人専用の共有で approved.txt を承認として扱う",
     );
   cmd.action(async (opts) => {
+    if (
+      name === "pull" &&
+      !options().session &&
+      !opts.round &&
+      !opts.done &&
+      !opts.trustMarker
+    ) {
+      const all: Report[] = [];
+      for (const s of sessions(root())) {
+        const rounds: Result[] = [];
+        for (const id of s.ids)
+          rounds.push(await inspect(s, manifest(s, id), { record: true }));
+        all.push(describe(rounds, s));
+      }
+      report(all);
+      return;
+    }
     const s = context();
     if (name === "status" && !s.ids.length) {
       print(
         { session: s.id, closed: s.closed, round: null, rounds: [] },
-        "画像はまだ提示されていません。",
+        "投稿はまだありません。",
       );
       return;
     }
-    check(
-      s.ids.length,
-      "まだ提示された画像がありません。まず push してください。",
-    );
+    check(s.ids.length, "まだ投稿がありません。まず push してください。");
     const manual =
       name === "approve" || opts.done !== undefined
         ? {
@@ -222,11 +334,11 @@ for (const [name, description] of [
         active.closed ||
         results.some((r) => r.error || (r.fresh && r.state === "feedback"))
       ) {
-        report(results, active);
+        report([describe(results, active)]);
         return;
       }
       if (Date.now() >= deadline) {
-        report(results, active);
+        report([describe(results, active)]);
         process.exitCode = 3;
         return;
       }
@@ -235,15 +347,12 @@ for (const [name, description] of [
   });
 }
 app
-  .command("close")
-  .description("会話を終了。履歴は保持し、承認はしない")
+  .command("close", { hidden: true })
+  .description("会話への投稿を終了。履歴と後から届く返信は保持")
   .requiredOption("--yes", "終了を確認")
   .action(() => {
     const result = close(context());
-    print(
-      result,
-      result.session + " を終了しました。ファイルと承認履歴は保持しています。",
-    );
+    print(result, result.session + " を終了しました。投稿と返信は残ります。");
   });
 app.parseAsync().catch((error) => {
   const code = (error as NodeJS.ErrnoException).code;

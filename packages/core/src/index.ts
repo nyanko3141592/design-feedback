@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { check, directory, hash, png, read, stat, write } from "./files.js";
 import { type Context, revision, session } from "./project.js";
 import { type Image, type Manifest, manifest, stamp } from "./review.js";
-export { init, session, revision } from "./project.js";
+export { init, session, sessions, revision } from "./project.js";
 export { manifest, inspect, conversation } from "./review.js";
 export { projectRoot, check } from "./files.js";
 
@@ -115,7 +115,30 @@ export async function push(s: Context, files: string[], opts: Push = {}) {
         .filter((n) => n.endsWith(".png"))
         .map((n) => join(temp, n));
     }
-    const { images, removed, data } = collect(files, opts, previous);
+    const textOnly =
+      !files.length &&
+      opts.message &&
+      !opts.capture &&
+      !opts.expect &&
+      !opts.drop &&
+      !opts.caption &&
+      !opts.markers;
+    let reference = previous;
+    if (!textOnly) {
+      for (
+        let i = s.ids.length - 2;
+        reference && !reference.images.length && i >= 0;
+        i--
+      )
+        reference = manifest(s, s.ids[i]);
+    }
+    const { images, removed, data } = textOnly
+      ? {
+          images: [] as Image[],
+          removed: [] as string[],
+          data: new Map<string, Buffer>(),
+        }
+      : collect(files, opts, reference);
     const m: Manifest = {
       round,
       session: s.id,
@@ -146,8 +169,12 @@ export async function push(s: Context, files: string[], opts: Push = {}) {
       ...images.map((i) => "[" + i.change + "] " + i.name + " — " + i.caption),
       ...removed.map((n) => "[削除] " + n),
       "",
-      "画像に書き込み、同じ場所に保存してください。別名の場合は末尾を _annotated.png に。",
-      "返信は任意です。画像と同じ名前の .txt や .m4a も添えられます。",
+      ...(textOnly
+        ? []
+        : [
+            "iPad で画像を開いて描くと、会話に返信できます。",
+            "返信は任意です。画像と同じ名前の .txt や .m4a も添えられます。",
+          ]),
     ];
     fs.writeFileSync(join(exchange, "00-index.txt"), list.join("\n") + "\n");
     if (opts.markers) {

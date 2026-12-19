@@ -18,21 +18,50 @@ struct Post: Decodable {
   var key: String { thread + "/" + round }
 }
 
+struct Message: Codable, Identifiable, Equatable {
+  let schema: Int
+  let id, token, screen, created: String
+  let files: [String: String]
+  var legacy: Bool { id.hasPrefix("files-") }
+}
+
 struct Turn: Identifiable {
   let root: URL
   let post: Post
   let seen: Bool
-  let replies: Set<String>
+  let messages: [Message]
+  var replies: Set<String> { Set(messages.map(\.screen)) }
   let replyVersion: String
   var id: String { post.key }
   var directory: URL { root.appending(path: post.session).appending(path: post.round) }
-  var unread: Bool { !seen && replies.isEmpty }
+  var unread: Bool { !post.images.isEmpty && !seen && replies.isEmpty }
+}
+
+struct TimelineItem: Identifiable {
+  let turn: Turn
+  let message: Message?
+  var id: String { turn.id + "/" + (message?.id ?? "post") }
+  var created: String {
+    guard let message, !message.created.isEmpty else { return turn.post.created }
+    return max(turn.post.created, message.created)
+  }
+  static func history(_ turns: [Turn]) -> [TimelineItem] {
+    turns.flatMap { turn in
+      [TimelineItem(turn: turn, message: nil)]
+        + turn.messages.map { TimelineItem(turn: turn, message: $0) }
+    }.sorted { a, b in
+      if a.created != b.created { return a.created < b.created }
+      if (a.message == nil) != (b.message == nil) { return a.message == nil }
+      return a.id.localizedStandardCompare(b.id) == .orderedAscending
+    }
+  }
 }
 
 struct Picture: Identifiable {
   let turn: Turn
   let screen: Post.Screen
-  var id: String { turn.id + "/" + screen.id }
+  var message: Message? = nil
+  var id: String { turn.id + "/" + screen.id + "/" + (message?.id ?? "post") }
   func url(_ filename: String) -> URL { turn.directory.appending(path: filename) }
 }
 
@@ -115,7 +144,7 @@ actor Exchange {
     guard post.schema == 1, post.round == directory.lastPathComponent,
       post.session == directory.deletingLastPathComponent().lastPathComponent,
       post.round.range(of: #"^r[0-9]{3,}$"#, options: .regularExpression) != nil,
-      !post.images.isEmpty, !post.token.isEmpty, !post.project.id.isEmpty,
+      !post.images.isEmpty || !post.message.isEmpty, !post.token.isEmpty, !post.project.id.isEmpty,
       Set(post.images.map(\.id)).count == post.images.count,
       post.images.allSatisfy({ image in
         image.name.range(
@@ -143,9 +172,34 @@ actor Exchange {
             let seen =
               names.contains("seen.txt")
               && ((try? read(directory.appending(path: "seen.txt"))) == Data(post.token.utf8))
-            let replies = post.images.filter { image in
-              ["_annotated.png", ".txt", ".m4a"].contains { names.contains(image.stem + $0) }
+            var messages = post.images.compactMap { image -> Message? in
+              let files = ["ink.png": "_annotated.png", "note.txt": ".txt", "voice.m4a": ".m4a"]
+                .filter { names.contains(image.stem + $0.value) }
+              guard !files.isEmpty else { return nil }
+              return Message(
+                schema: 1, id: "files-" + image.id, token: post.token, screen: image.id,
+                created: "", files: files)
             }
+            let rootDir = directory.appending(path: "messages")
+            if folder(rootDir) {
+              for dir in try children(rootDir) where folder(dir) {
+                do {
+                  let msg = try JSONDecoder().decode(
+                    Message.self, from: read(dir.appending(path: "message.json")))
+                  guard msg.schema == 1, let uuid = UUID(uuidString: msg.id),
+                    uuid.uuidString.lowercased() == msg.id, msg.id == dir.lastPathComponent,
+                    msg.token == post.token, post.images.contains(where: { $0.id == msg.screen }),
+                    !msg.files.isEmpty,
+                    Set(msg.files.keys).isSubset(of: ["ink.png", "note.txt", "voice.m4a"]),
+                    msg.files.keys.allSatisfy({
+                      fm.fileExists(atPath: dir.appending(path: $0).path)
+                    })
+                  else { throw ExchangeError.invalid }
+                  messages.append(msg)
+                } catch { skipped += 1 }
+              }
+            }
+            messages.sort { ($0.created, $0.id) < ($1.created, $1.id) }
             let version = try files.filter {
               $0.lastPathComponent.hasSuffix("_annotated.png")
                 || ["txt", "m4a"].contains($0.pathExtension)
@@ -159,7 +213,7 @@ actor Exchange {
             }.sorted().joined()
             turns.append(
               Turn(
-                root: root, post: post, seen: seen, replies: Set(replies.map(\.id)),
+                root: root, post: post, seen: seen, messages: messages,
                 replyVersion: version))
           } catch { skipped += 1 }
         }
@@ -184,15 +238,26 @@ actor Exchange {
       guard
         SHA256.hash(data: original).map({ String(format: "%02x", $0) }).joined() == item.screen.hash
       else { throw ExchangeError.conflict }
-      let names = Set(try children(item.turn.directory).map(\.lastPathComponent))
-      func optional(_ suffix: String) throws -> Data? {
-        let name = item.screen.stem + suffix
-        return names.contains(name) ? try read(item.url(name)) : nil
-      }
       return try Attachment(
-        original: original, annotation: optional("_annotated.png"),
-        text: String(decoding: optional(".txt") ?? Data(), as: UTF8.self), audio: optional(".m4a"))
+        original: original, annotation: part(item, "ink.png"),
+        text: String(decoding: part(item, "note.txt") ?? Data(), as: UTF8.self),
+        audio: part(item, "voice.m4a"))
     }
+  }
+
+  private func digest(_ data: Data) -> String {
+    SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+  }
+
+  private func part(_ item: Picture, _ name: String) throws -> Data? {
+    guard let message = item.message, let value = message.files[name] else { return nil }
+    if message.legacy { return try read(item.url(item.screen.stem + value)) }
+    let root = item.url("messages")
+    let dir = root.appending(path: message.id)
+    guard folder(root), folder(dir) else { throw ExchangeError.invalid }
+    let data = try read(dir.appending(path: name))
+    guard digest(data) == value else { throw ExchangeError.invalid }
+    return data
   }
 
   func seen(_ item: Picture) throws {
@@ -202,41 +267,62 @@ actor Exchange {
     }
   }
 
-  func save(_ item: Picture, baseline: Attachment, ink: Data?, text: String?, audio: Data?) throws {
+  func save(
+    _ item: Picture, baseline: Attachment, ink: Data?, text: String?, audio: Data?,
+    id: UUID = UUID()
+  ) throws {
     try access(item.turn.root) {
-      let latest = try open(item)
-      let parts: [(String, Data?, Data?, Data?)] = [
-        ("_annotated.png", ink, baseline.annotation, latest.annotation),
-        (".txt", text.map { Data($0.utf8) }, Data(baseline.text.utf8), Data(latest.text.utf8)),
-        (".m4a", audio, baseline.audio, latest.audio),
-      ]
-      for (_, new, before, now) in parts where new != nil && before != now && new != now {
-        throw ExchangeError.conflict
+      guard try open(item).original == baseline.original else { throw ExchangeError.conflict }
+      var files = [String: Data]()
+      files["ink.png"] = ink
+      if let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        files["note.txt"] = Data(text.utf8)
       }
-      for (suffix, new, _, now) in parts {
-        guard let new, new != now else { continue }
-        try write(new, item.url(item.screen.stem + suffix))
+      files["voice.m4a"] = audio
+      guard !files.isEmpty else { throw ExchangeError.invalid }
+      let root = item.url("messages")
+      let key = id.uuidString.lowercased()
+      let dir = root.appending(path: key)
+      for path in [root, dir] {
+        if !fm.fileExists(atPath: path.path) {
+          try fm.createDirectory(at: path, withIntermediateDirectories: false)
+        }
+        guard folder(path) else { throw ExchangeError.invalid }
       }
+      let receipt = dir.appending(path: "message.json")
+      let hashes = files.mapValues(digest)
+      if fm.fileExists(atPath: receipt.path) {
+        let prior = try JSONDecoder().decode(Message.self, from: read(receipt))
+        guard prior.id == key, prior.token == item.turn.post.token, prior.screen == item.screen.id,
+          prior.files == hashes
+        else { throw ExchangeError.conflict }
+        for (name, data) in files {
+          guard try read(dir.appending(path: name)) == data else { throw ExchangeError.conflict }
+        }
+        return
+      }
+      for (name, data) in files { try write(data, dir.appending(path: name)) }
+      try verify(item)
+      let message = Message(
+        schema: 1, id: key, token: item.turn.post.token, screen: item.screen.id,
+        created: Date().formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)),
+        files: hashes)
+      try write(JSONEncoder().encode(message), receipt)
     }
   }
 
   func summary(_ item: Picture) throws -> (text: String, audio: Bool) {
     try access(item.turn.root) {
-      let base = item.screen.stem
-      let note = item.url(base + ".txt")
-      let text =
-        fm.fileExists(atPath: note.path) ? String(decoding: try read(note), as: UTF8.self) : ""
-      return (text, fm.fileExists(atPath: item.url(base + ".m4a").path))
+      (
+        String(decoding: try part(item, "note.txt") ?? Data(), as: UTF8.self),
+        item.message?.files["voice.m4a"] != nil
+      )
     }
   }
 
   func thumbnail(_ item: Picture) throws -> Data {
     try access(item.turn.root) {
-      let annotated =
-        item.turn.replies.contains(item.screen.id)
-        && fm.fileExists(atPath: item.url(item.screen.stem + "_annotated.png").path)
-      let data = try read(
-        item.url(annotated ? item.screen.stem + "_annotated.png" : item.screen.name))
+      let data = try part(item, "ink.png") ?? read(item.url(item.screen.name))
       guard let source = CGImageSourceCreateWithData(data as CFData, nil),
         let image = CGImageSourceCreateThumbnailAtIndex(
           source, 0,

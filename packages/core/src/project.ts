@@ -157,7 +157,7 @@ export function init(
         agents,
         "\n" +
           marker +
-          "\nUse design-feedback for local reviews. Verify the target revision, pull asynchronous feedback on resume. Never wait for approval. Record approval only on explicit request.\n<!-- /design-feedback:files -->\n",
+          "\nPost screenshots with design-feedback push and keep working. On resume, run design-feedback pull --json and read conversations, including replies to earlier posts. Check the original revision before editing.\n<!-- /design-feedback:files -->\n",
       );
   }
   return { root, changes, applied: !!options.yes };
@@ -172,13 +172,14 @@ export function session(
   root: string,
   target: string | undefined,
   create = false,
+  savedBranch?: string,
 ) {
   check(
     stat(base(root)),
     "初期化が必要です。design-feedback init で変更予定を確認してください。",
   );
   const p = project(root),
-    b = branch(root);
+    b = savedBranch ?? branch(root);
   check(
     target || b !== "no-git",
     "Git 外では --session <対象名> を指定してください。",
@@ -227,4 +228,22 @@ export function session(
 export type Context = ReturnType<typeof session>;
 export function roundPath(s: Context, id: string) {
   return relative(base(s.root), join(s.rounds, id));
+}
+
+export function sessions(root: string) {
+  const p = project(root),
+    dir = join(base(root), "sessions");
+  const found: Context[] = [];
+  for (const d of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (!d.isDirectory() || d.name.startsWith(".")) continue;
+    const saved = json<Session>(join(dir, d.name, "session.json"));
+    if (saved.projectId !== p.id) continue;
+    const s = session(root, saved.target, false, saved.branch);
+    check(
+      s.id === d.name,
+      "会話の対象が変わりました。再度 pull してください。",
+    );
+    if (s.ids.length) found.push(s);
+  }
+  return found;
 }
