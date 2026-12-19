@@ -383,11 +383,16 @@ test("the history index preserves numeric order across r999 and r1000 at equal t
     created: "2026-12-19T00:00:00.000Z",
     session: "demo",
     round: "r" + String(1001 - index).padStart(3, "0"),
+    images: [],
+    author: "Agent",
+    message: "update",
     replies: [],
   }));
-  turns
-    .at(-1)
-    .replies.push({ id: "late", created: "2026-12-20T00:00:00.000Z" });
+  turns.at(-1).replies.push({
+    id: "late",
+    screens: [],
+    created: "2026-12-20T00:00:00.000Z",
+  });
   const view = projectHistory([{ turns }], new Set(), 3);
   assert.deepEqual(
     view.turns.map((t) => t.round),
@@ -396,4 +401,55 @@ test("the history index preserves numeric order across r999 and r1000 at equal t
   assert.equal(view.omitted_turns, 997);
   assert.equal(view.timeline.at(-1).turn_index, 0);
   assert.equal(view.timeline.at(-1).reply_index, 0);
+});
+
+test("a shared timeline reads as a conversation before and after a person joins with an image", (t) => {
+  const { file, init, ok, put } = fixture(t, true);
+  init();
+  assert.deepEqual(ok("pull").conversations, []);
+  const note = ok("push", "--author", "設計担当", "-m", "余白を調整します");
+  put("1-home.png", 42);
+  const post = ok(
+    "push",
+    "--author",
+    "UI担当",
+    "-m",
+    "少し広げました",
+    "1-home.png",
+  );
+  const shared = JSON.parse(
+    fs.readFileSync(join(post.path, "round.json"), "utf8"),
+  );
+  assert.equal(shared.author, "UI担当");
+  assert.equal(JSON.stringify(shared).includes(file()), false);
+  const read = () => ok("pull").conversations[0].timeline;
+  const start = read();
+  assert.deepEqual(
+    start.map((e) => [e.author, e.kind, e.text]),
+    [
+      ["設計担当", "text", "余白を調整します"],
+      ["UI担当", "image", "少し広げました"],
+    ],
+  );
+  assert.equal(note.event.id, start[0].id);
+  assert.deepEqual(post.event.images, start[1].images);
+  fs.writeFileSync(join(post.path, "1-home_annotated.png"), image(123));
+  fs.writeFileSync(join(post.path, "1-home.txt"), "ここです");
+  const reply = read().at(-1);
+  assert.equal(reply.role, "human");
+  assert.equal(reply.kind, "image");
+  assert.equal(reply.reply_to, post.event.id);
+  assert.equal(reply.text, "ここです");
+  assert.equal(reply.images[0].screen, "home");
+  assert.deepEqual(
+    fs.readFileSync(file(".feedback", reply.images[0].path)),
+    image(123),
+  );
+  ok("push", "-m", "さらに広げます", "--author", "UI担当");
+  const history = read();
+  assert.deepEqual(
+    history.map((e) => e.role),
+    ["agent", "agent", "human", "agent"],
+  );
+  assert.deepEqual(history[2], reply);
 });

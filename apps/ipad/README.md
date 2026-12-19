@@ -20,7 +20,7 @@ See the [SMB and Taildrive test plan](../../docs/DESIGN.md). Neither route has b
 1. On the Mac, follow the [CLI walkthrough](../../README.md). Share only the target project's `.feedback/exchange/` over SMB. Use an account with read/write access and restrict the share to your intended devices.
 2. On iPad, connect to Tailscale. In Files, connect to the Mac using `smb://<tailnet-name>`. Sign in and verify that the shared folder allows reading and writing.
 3. In Design Feedback, tap the folder button and select the shared root containing the session folders. Repeat for other projects. The app stores folder bookmarks locally. If the provider revokes access, reconnect in Files and reselect the folder.
-4. Tap a screenshot to mark that post as seen. Draw with Apple Pencil, or enable finger drawing. Use the original toggle to compare. Add text or record a voice note if needed. Tap **返信を送る** to add a message. Tap the original for a fresh drawing or open a previous image reply to draw on top of it.
+4. Tap a screenshot to mark that post as seen. Draw with Apple Pencil, or enable finger drawing. Use the original toggle to compare. Add text or record a voice note if needed. Tap **画像を送る** to add your drawing to the conversation, or **会話に送る** for a note without ink. The sidebar follows the latest speaker, including your image messages. Tap the original for a fresh drawing or open a previous image reply to draw on top of it.
 5. On the Mac, run `design-feedback pull --json` in the same conversation. Inspect `conversations[0].timeline` and `conversations[0].turns` for the image and its replies.
 
 Tap the quoted message above an image reply to jump to the original post. Use **返信に戻る** to return to that reply or **最新へ** to jump to the end of the project timeline.

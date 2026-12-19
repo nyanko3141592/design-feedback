@@ -23,7 +23,7 @@ In your project, start with a real PNG named `1-home.png`.
 cd /path/to/your/project
 node "$CLI" init                   # preview only
 node "$CLI" init --yes
-node "$CLI" push 1-home.png -s checkout -t "Checkout" \
+node "$CLI" push 1-home.png -s checkout --author "UI agent" -t "Checkout" \
   -m "Look at the total" -c "1-home.png=Before payment"
 ```
 
@@ -35,7 +35,7 @@ node "$CLI" pull --json
 node "$CLI" push 1-home.png -s checkout -m "Updated total"
 ```
 
-Read `conversations[0].timeline` for the order of messages. Match `session` and `round` to `turns[]` and `reply_id` to `replies[].id` for the original, annotated image, notes and audio. Check the branch and revision before applying a suggestion. `new_replies` contains IDs archived during this call. A repeated pull retains the history. A project without replies returns `conversations: []`. Use `-s checkout` to narrow the result to one topic on the current branch.
+Read `conversations[0].timeline` in order. Each event includes `author`, `role`, `kind`, `text`, `images` and `audio`. Open `images[].path` relative to `.feedback/`. A human message points back to the original post via `reply_to`. `push --json` returns the posted message in `event`. The optional `--author` is a shared display label, not an authenticated identity. Match `session` and `round` to `turns[]` and `reply_id` to `replies[].id` for the original, annotated image, notes and audio. Check the branch and revision before applying a suggestion. `new_replies` contains IDs archived during this call. A repeated pull retains the history. Posts appear before the first human reply. Only an empty project returns `conversations: []`. Use `-s checkout` to narrow the result to one topic on the current branch.
 
 For a long-running project, `pull --context 20 --json` keeps the latest 20 posts plus the posts with new replies, the most recent reply, or pending issues. All replies to each included post stay together. `omitted_turns` counts skipped posts. This limits output only. Run plain `pull --json` for full history. Within each response, use `turns[event.turn_index]` and, for a human message, `turn.replies[event.reply_index]`. Persist IDs across calls because these positions can change.
 

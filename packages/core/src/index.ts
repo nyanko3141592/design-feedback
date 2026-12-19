@@ -3,13 +3,20 @@ import { basename, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { check, directory, hash, png, read, stat, write } from "./files.js";
-import { type Context, revision, session } from "./project.js";
-import { type Image, type Manifest, manifest, stamp } from "./review.js";
+import { type Context, revision, session, roundPath } from "./project.js";
+import {
+  type Image,
+  type Manifest,
+  manifest,
+  stamp,
+  agentMessage,
+} from "./review.js";
 export { init, session, sessions, revision } from "./project.js";
 export { manifest, inspect, conversation, projectHistory } from "./review.js";
 export { projectRoot, check } from "./files.js";
 
 interface Push {
+  author?: string;
   markers?: boolean;
   title?: string;
   message?: string;
@@ -139,7 +146,10 @@ export async function push(s: Context, files: string[], opts: Push = {}) {
           data: new Map<string, Buffer>(),
         }
       : collect(files, opts, reference);
+    const author = line(opts.author ?? "エージェント");
+    check(author.length <= 80, "表示名は80文字以内にしてください。");
     const m: Manifest = {
+      author,
       round,
       session: s.id,
       revision: rev,
@@ -163,7 +173,7 @@ export async function push(s: Context, files: string[], opts: Push = {}) {
       img.mtimeMs = fs.statSync(join(exchange, img.name)).mtimeMs;
     }
     const list = [
-      m.title + " / " + round,
+      author + " · " + m.title + " / " + round,
       m.message,
       "",
       ...images.map((i) => "[" + i.change + "] " + i.name + " — " + i.caption),
@@ -172,7 +182,7 @@ export async function push(s: Context, files: string[], opts: Push = {}) {
       ...(textOnly
         ? []
         : [
-            "iPad で画像を開いて描くと、会話に返信できます。",
+            "iPad で画面に描き込み、画像メッセージとして会話に参加できます。",
             "返信は任意です。画像と同じ名前の .txt や .m4a も添えられます。",
           ]),
     ];
@@ -189,6 +199,7 @@ export async function push(s: Context, files: string[], opts: Push = {}) {
     }
     write(join(exchange, "round.json"), {
       schema: 1,
+      author,
       project: { id: s.projectId, name: s.project },
       session: s.id,
       round,
@@ -228,17 +239,23 @@ export async function push(s: Context, files: string[], opts: Push = {}) {
     return {
       manifest: m,
       path: dest,
+      event: agentMessage({
+        ...m,
+        author,
+        images: images.map((i) => ({
+          ...i,
+          original: join(roundPath(s, round), "original", i.name),
+        })),
+      }),
       notice:
-        m.title +
+        s.project +
+        " の会話に" +
+        (images.length
+          ? "画像 " + images.length + " 枚とメッセージ"
+          : "メッセージ") +
+        "を投稿しました。\n" +
+        author +
         " · " +
-        s.id +
-        "/" +
-        round +
-        " · " +
-        images.length +
-        "画面（変更 " +
-        images.filter((i) => i.change === "変更").length +
-        "） · " +
         m.message,
     };
   } finally {

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { Command } from "commander";
+import { Command, Option } from "commander";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   init,
@@ -41,7 +41,7 @@ const app = new Command()
 はじめて使うとき
   design-feedback init                  変更予定を確認
   design-feedback init --yes            初期化
-  design-feedback push 1-home.png -t 一覧 -m 余白を確認
+  design-feedback push 1-home.png --author UI担当 -m 余白を広げました
   design-feedback push -m 位置を調整中です
   design-feedback pull --json           会話と新しい返信を読む
 
@@ -80,10 +80,13 @@ app
   });
 app
   .command("push")
-  .option("--markers", "任意の意思表示用テンプレートを追加")
-  .description("画像や文章を投稿。文章のみなら -m を指定")
+  .addOption(
+    new Option("--markers", "任意の意思表示用テンプレートを追加").hideHelp(),
+  )
+  .description("会話に画像や文章を投稿。文章のみなら -m を指定")
   .argument("[png...]", "例: 1-home.png 2-detail.png")
-  .option("-t, --title <title>", "一覧のタイトル")
+  .option("--author <name>", "会話に表示するエージェント名（共有先にも表示）")
+  .option("-t, --title <title>", "話題の見出し")
   .option("-m, --message <text>", "投稿に添えるメッセージ")
   .option("-c, --caption <file=text>", "画像ごとの説明（繰り返し可）", append)
   .option("--drop <name>", "前回から外すファイル名（繰り返し可）", append)
@@ -99,11 +102,15 @@ app
       result.notice +
         "\n" +
         result.path +
-        "\n作業を続けられます。返信は design-feedback pull で読めます。",
+        "\n作業を続けられます。会話の続きは design-feedback pull で読めます。",
     );
   });
 type Result = Awaited<ReturnType<typeof inspect>>;
-function describe(rounds: Result[], s: ReturnType<typeof context>) {
+function describe(
+  rounds: Result[],
+  s: ReturnType<typeof context>,
+  showStatus = false,
+) {
   const thread = { ...conversation(s, rounds), project_id: s.projectId };
   const lines = new Map<string, string>();
   thread.turns.forEach((post, n) => {
@@ -113,7 +120,9 @@ function describe(rounds: Result[], s: ReturnType<typeof context>) {
         lines.set(
           reply.id,
           [
-            "あなた → " +
+            (reply.screens.some((i) => i.annotated)
+              ? "あなた · 画像メッセージ → "
+              : "あなた → ") +
               s.target +
               " / " +
               post.round +
@@ -134,7 +143,8 @@ function describe(rounds: Result[], s: ReturnType<typeof context>) {
     lines.set(
       post.session + "/" + post.round,
       [
-        "エージェント · " +
+        post.author +
+          " · " +
           s.target +
           " / " +
           post.round +
@@ -144,15 +154,10 @@ function describe(rounds: Result[], s: ReturnType<typeof context>) {
           post.message,
         "対象版: " + post.branch + " · " + post.revision,
         ...post.images.map((i) => "  " + i.caption + " · " + i.original),
-        ...(!post.replies.length || r.pending
-          ? [
-              "  " +
-                { unseen: "未見", seen: "見た", feedback: "返信あり" }[
-                  r.state
-                ] +
-                (r.pending ? " · 未取込 " + r.pending : ""),
-            ]
+        ...(showStatus
+          ? [{ unseen: "未見", seen: "見た", feedback: "返信あり" }[r.state]]
           : []),
+        ...(r.pending ? ["  未取込 " + r.pending] : []),
         ...(r.decision ? ["  メモ " + r.decision] : []),
         ...r.warnings.map((w) => "  確認: " + w),
       ].join("\n"),
@@ -183,7 +188,7 @@ function report(all: Report[], limit?: number) {
   );
   const project = all[0]?.thread;
   const conversations =
-    project && turns.some((t) => t.replies.length)
+    project && turns.length
       ? [
           {
             project: project.project,
@@ -238,12 +243,12 @@ function report(all: Report[], limit?: number) {
             (omitted_turns ? " · 省略した投稿 " + omitted_turns : ""),
           ...visible,
         ].join("\n\n")
-      : "返信はまだありません。",
+      : "まだ発言がありません。",
   );
 }
 for (const [name, description] of [
   ["status", "投稿の未見・既読・返信を確認（取り込みなし）"],
-  ["pull", "返信とプロジェクトの会話を取得。-s で現在のブランチの話題に限定"],
+  ["pull", "会話の続きと画像メッセージを読む。-s で現在のブランチの話題に限定"],
   ["wait", "任意で新しいフィードバックだけを待つ"],
   ["approve", "任意の承認メモを記録（次の提示には不要）"],
 ] as const) {
@@ -261,13 +266,20 @@ for (const [name, description] of [
         "--context <n>",
         "直近の投稿 N 件と新着・最新返信・要確認の投稿を表示（既定は全履歴）",
       )
-      .option("--done <source>", "本人から受けた修正依頼の出典。--round 必須");
+      .addOption(
+        new Option(
+          "--done <source>",
+          "本人から受けた修正依頼の出典。--round 必須",
+        ).hideHelp(),
+      );
   if (name === "wait")
     cmd.option("--timeout <seconds>", "待機上限。時間切れは終了値 3", "300");
   if (name === "pull" || name === "wait")
-    cmd.option(
-      "--trust-marker",
-      "本人専用の共有で approved.txt を承認として扱う",
+    cmd.addOption(
+      new Option(
+        "--trust-marker",
+        "本人専用の共有で approved.txt を承認として扱う",
+      ).hideHelp(),
     );
   cmd.action(async (opts) => {
     const limit = opts.context === undefined ? undefined : Number(opts.context);
@@ -345,7 +357,7 @@ for (const [name, description] of [
         active.closed ||
         results.some((r) => r.error || (r.fresh && r.state === "feedback"))
       ) {
-        report([describe(results, active)], limit);
+        report([describe(results, active, name === "status")], limit);
         return;
       }
       if (Date.now() >= deadline) {

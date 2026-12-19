@@ -26,6 +26,7 @@ export interface Image {
   change: "追加" | "変更" | "同一";
 }
 export interface Manifest {
+  author?: string;
   round: string;
   session: string;
   revision: string;
@@ -475,6 +476,7 @@ export function conversation(s: Context, results: Reply[]) {
     return {
       session: s.id,
       branch: s.branch,
+      author: m.author ?? "エージェント",
       round: m.round,
       title: m.title,
       message: m.message,
@@ -494,6 +496,58 @@ export function conversation(s: Context, results: Reply[]) {
     };
   });
   return { project: s.project, session: s.id, turns };
+}
+
+type Turn = ReturnType<typeof conversation>["turns"][number];
+export function agentMessage(
+  turn: Pick<Turn, "session" | "round" | "message" | "created" | "author"> & {
+    images: { id: string; original: string; caption: string }[];
+  },
+) {
+  return {
+    id: turn.session + "/" + turn.round,
+    session: turn.session,
+    round: turn.round,
+    created: turn.created,
+    role: "agent" as const,
+    author: turn.author,
+    kind: turn.images.length ? "image" : "text",
+    text: turn.message,
+    images: turn.images.map((i) => ({
+      screen: i.id,
+      caption: i.caption,
+      path: i.original,
+    })),
+    audio: [] as string[],
+    reply_to: null,
+  };
+}
+
+function humanMessage(turn: Turn, reply: Turn["replies"][number]) {
+  const images = reply.screens.flatMap((i) =>
+    i.annotated
+      ? [
+          {
+            screen: i.id,
+            path: i.annotated,
+            caption:
+              turn.images.find((img) => img.id === i.id)?.caption ?? i.id,
+          },
+        ]
+      : [],
+  );
+  const text = reply.screens.flatMap((i) => i.comments).join("\n");
+  return {
+    id: reply.id,
+    role: "human" as const,
+    author: "あなた",
+    kind: images.length ? "image" : text ? "text" : "audio",
+    text,
+    images,
+    audio: reply.screens.flatMap((i) => i.audio),
+    reply_to: turn.session + "/" + turn.round,
+    screens: reply.screens.map((i) => i.id),
+  };
 }
 
 export function projectHistory(
@@ -532,21 +586,24 @@ export function projectHistory(
       const ref = { turn_index, session: t.session, round: t.round };
       return [
         {
-          ...ref,
-          created: t.created,
-          role: "agent",
+          ...agentMessage(t),
+          turn_index,
           reply_id: null,
           reply_index: null,
         },
         ...t.replies.map((r, reply_index) => ({
           reply_index,
           ...ref,
-          role: "human",
+          ...humanMessage(t, r),
           created: r.created && r.created > t.created ? r.created : t.created,
           reply_id: r.id,
         })),
       ];
     })
-    .sort((a, b) => a.created.localeCompare(b.created));
+    .sort(
+      (a, b) =>
+        a.created.localeCompare(b.created) ||
+        Number(a.role === "human") - Number(b.role === "human"),
+    );
   return { turns, timeline, omitted_turns: ordered.length - turns.length };
 }

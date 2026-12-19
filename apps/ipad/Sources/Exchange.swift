@@ -11,6 +11,8 @@ struct Post: Decodable {
     var stem: String { String(name.dropLast(4)) }
   }
   let schema: Int
+  let author: String?
+  var speaker: String { author ?? "エージェント" }
   let project: Project
   let session, round, token, title, message, created: String
   let images: [Screen]
@@ -40,6 +42,13 @@ struct Turn: Identifiable {
 struct TimelineItem: Identifiable {
   let turn: Turn
   let message: Message?
+  var preview: String {
+    guard let message else { return turn.post.speaker + " · " + turn.post.message }
+    let kind =
+      message.files["ink.png"] != nil ? "画像" : message.files["note.txt"] != nil ? "メモ" : "音声"
+    let caption = turn.post.images.first { $0.id == message.screen }?.caption ?? message.screen
+    return "あなた · " + kind + "「" + caption + "」"
+  }
   var postID: String { turn.id + "/post" }
   var id: String { message.map { turn.id + "/" + $0.id } ?? postID }
   var created: String {

@@ -166,12 +166,14 @@ struct Editor: View {
           Button("閉じる") { if changed { confirm = true } else { dismiss() } }.disabled(busy)
         }
         ToolbarItem(placement: .confirmationAction) {
-          Button("返信を送る", systemImage: "arrow.up.circle.fill") { Task { await send() } }
-            .accessibilityIdentifier("send-reply").disabled(busy || !changed || original)
-            .buttonStyle(.borderedProminent)
+          Button(sketch.hasInk ? "画像を送る" : "会話に送る", systemImage: "arrow.up.circle.fill") {
+            Task { await send() }
+          }
+          .accessibilityIdentifier("send-reply").disabled(busy || !changed || original)
+          .buttonStyle(.borderedProminent)
         }
       }
-      .confirmationDialog("未送信の返信を破棄しますか？", isPresented: $confirm, titleVisibility: .visible) {
+      .confirmationDialog("未送信のメッセージを破棄しますか？", isPresented: $confirm, titleVisibility: .visible) {
         Button("破棄する", role: .destructive) { dismiss() }
         Button("編集を続ける", role: .cancel) {}
       }

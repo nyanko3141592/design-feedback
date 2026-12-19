@@ -71,6 +71,7 @@ final class ExchangeTests: XCTestCase {
     let post = refreshed.turns[0]
     XCTAssertFalse(post.unread)
     XCTAssertEqual(post.messages.count, 2)
+    XCTAssertTrue(TimelineItem.history([post]).contains { $0.preview == "あなた · 画像「Home」" })
     let annotated = try XCTUnwrap(post.messages.first { $0.files["ink.png"] != nil })
     let after = try await exchange.open(
       Picture(turn: post, screen: picture.screen, message: annotated))
@@ -136,6 +137,7 @@ final class ExchangeTests: XCTestCase {
       JSONSerialization.jsonObject(with: Data(contentsOf: dir.appending(path: "round.json")))
         as? [String: Any])
     post["session"] = "second"
+    post["author"] = "実装担当"
     post["images"] = []
     post["created"] = "2020-12-19T00:00:01.000Z"
     try JSONSerialization.data(withJSONObject: post).write(to: next.appending(path: "round.json"))
@@ -144,6 +146,9 @@ final class ExchangeTests: XCTestCase {
     let events = TimelineItem.history(try await exchange.scan(root).turns)
     XCTAssertEqual(events.map { $0.turn.post.session }, ["demo", "second", "demo"])
     XCTAssertEqual(events.last?.message?.screen, "home")
+    XCTAssertEqual(events[0].preview, "エージェント · First post")
+    XCTAssertEqual(events[1].preview, "実装担当 · First post")
+    XCTAssertEqual(events.last?.preview, "あなた · メモ「Home」")
     XCTAssertEqual(events.last?.postID, events.first?.id)
     XCTAssertNotEqual(events.last?.postID, events[1].id)
     XCTAssertEqual(Set(events.map(\.id)).count, 3)

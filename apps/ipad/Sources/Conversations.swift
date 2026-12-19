@@ -11,7 +11,8 @@ struct DesignFeedbackApp: App {
 @MainActor
 final class Inbox: ObservableObject {
   let exchange = Exchange()
-  @Published var turns: [Turn] = []
+  private var turns: [Turn] = []
+  @Published var timeline: [TimelineItem] = []
   @Published var roots: [URL] = []
   @Published var notice: String?
   @Published var scanning = false
@@ -76,6 +77,7 @@ final class Inbox: ObservableObject {
         }
       }
       turns = next.sorted { $0.post.created > $1.post.created }
+      timeline = TimelineItem.history(turns)
       notice = issues.isEmpty ? nil : issues.joined(separator: "\n")
     } while pending
   }
@@ -90,18 +92,19 @@ struct Conversations: View {
   @State private var returnTo: String?
   @State private var picking = false
   @State private var settings = false
-  private var threads: [Turn] {
+  private var threads: [TimelineItem] {
     var keys = Set<String>()
-    return inbox.turns.filter { keys.insert($0.post.project.id).inserted }
+    return inbox.timeline.reversed().filter { keys.insert($0.turn.post.project.id).inserted }
   }
   var body: some View {
     NavigationSplitView {
       List(selection: $selection) {
         if let notice = inbox.notice { Text(notice).foregroundStyle(.orange).font(.callout) }
-        ForEach(threads, id: \.post.project.id) { turn in
+        ForEach(threads, id: \.turn.post.project.id) { item in
+          let turn = item.turn
           VStack(alignment: .leading, spacing: 6) {
             Text(turn.post.project.name).font(.headline)
-            Text(turn.post.message).lineLimit(2).font(.subheadline).foregroundStyle(.secondary)
+            Text(item.preview).lineLimit(2).font(.subheadline).foregroundStyle(.secondary)
           }.padding(.vertical, 6).tag(turn.post.project.id)
         }
         if threads.isEmpty {
@@ -125,9 +128,11 @@ struct Conversations: View {
         }
       }
     } detail: {
-      if let current = threads.first(where: { $0.post.project.id == selection }) ?? threads.first {
-        let items = TimelineItem.history(
-          inbox.turns.filter { $0.post.project.id == current.post.project.id })
+      if let selected = threads.first(where: { $0.turn.post.project.id == selection })
+        ?? threads.first
+      {
+        let current = selected.turn
+        let items = inbox.timeline.filter { $0.turn.post.project.id == current.post.project.id }
         ScrollViewReader { proxy in
           ScrollView {
             LazyVStack(alignment: .leading, spacing: 32) {
@@ -184,11 +189,12 @@ struct Conversations: View {
         .refreshable { await inbox.refresh() }
       } else {
         ContentUnavailableView {
-          Label("画面に、直接ひとこと。", systemImage: "pencil.and.scribble")
+          Label("画像で会話に参加する", systemImage: "pencil.and.scribble")
         } description: {
           Text(
             inbox.notice
-              ?? (inbox.roots.isEmpty ? "Mac の共有先に接続し、exchange フォルダを選んでください。" : "新しい投稿が届くとここに並びます。")
+              ?? (inbox.roots.isEmpty
+                ? "Mac の共有先に接続し、exchange フォルダを選んでください。" : "エージェントの発言がここに並びます。画像を開いて描き込めます。")
           )
         } actions: {
           Button(inbox.roots.isEmpty ? "フォルダを選ぶ" : "再読み込み") {
@@ -241,7 +247,7 @@ struct TurnCard: View {
     VStack(alignment: .leading, spacing: 12) {
       HStack {
         Image(systemName: "terminal.fill").foregroundStyle(.indigo)
-        Text("エージェント").font(.headline)
+        Text(turn.post.speaker).font(.headline).lineLimit(1)
         if let date = try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(
           turn.post.created)
         {
@@ -249,7 +255,9 @@ struct TurnCard: View {
             .font(.subheadline)
         }
         Spacer()
-        Text(turn.post.title).lineLimit(1).foregroundStyle(.secondary)
+        if turn.post.title != "default" {
+          Text(turn.post.title).lineLimit(1).foregroundStyle(.secondary)
+        }
       }
       Text(turn.post.message).font(.title3)
       if !turn.post.images.isEmpty {
@@ -261,8 +269,9 @@ struct TurnCard: View {
                 open(item)
               } label: {
                 PreviewTile(item: item, exchange: exchange)
-              }.buttonStyle(.plain).accessibilityIdentifier(
-                "post-" + turn.post.round + "-" + screen.id)
+              }.buttonStyle(.plain).accessibilityHint("画像を開き、描き込んで会話に参加します")
+                .accessibilityIdentifier(
+                  "post-" + turn.post.round + "-" + screen.id)
             }
           }
         }
@@ -291,7 +300,9 @@ struct ReplyCard: View {
           }
         }.foregroundStyle(.indigo)
         Button(action: showPost) {
-          Label(turn.post.message, systemImage: "arrowshape.turn.up.left").lineLimit(2).font(
+          Label(
+            turn.post.speaker + " · " + turn.post.message, systemImage: "arrowshape.turn.up.left"
+          ).lineLimit(2).font(
             .callout)
         }.accessibilityLabel("元の投稿へ、" + turn.post.message).accessibilityIdentifier(
           "source-" + message.id)
