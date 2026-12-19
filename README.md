@@ -27,3 +27,14 @@ Implementation has not started yet.
 ## License
 
 MIT
+
+## Repository structure (monorepo)
+
+All components live in this single repository:
+
+- `apps/server` — Mac-side local server (Tailscale-only, stores feedback as files)
+- `apps/web` — browser annotation UI (Apple Pencil handwriting on screenshots)
+- `apps/ipad` — Plan B native iPad client (PencilKit, Sill-type; only if the browser gate fails)
+- `packages/cli` — `design-feedback` CLI for coding agents (push / wait / pull / approve)
+- `packages/core` — shared session model, `.feedback/` folder convention, wire format
+- `docs/` — design document and docs

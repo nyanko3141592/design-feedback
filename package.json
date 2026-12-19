@@ -1,0 +1,11 @@
+{
+  "name": "design-feedback",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Open-source design feedback over Tailscale: screenshots, handwritten annotation, no proprietary service. Monorepo: apps/server, apps/web, apps/ipad, packages/cli, packages/core.",
+  "license": "MIT",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ]
+}
