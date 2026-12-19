@@ -1,0 +1,64 @@
+{
+  "fill": {
+    "automatic-gradient": "extended-srgb:0.00000,0.52549,0.49412,1.00000"
+  },
+  "groups": [
+    {
+      "layers": [
+        {
+          "image-name": "Annotation.svg",
+          "name": "Annotation"
+        }
+      ],
+      "name": "Annotation",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.32
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    },
+    {
+      "layers": [
+        {
+          "image-name": "Sunset.svg",
+          "name": "Sunset"
+        }
+      ],
+      "name": "Sunset",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.32
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    },
+    {
+      "layers": [
+        {
+          "image-name": "Reply.svg",
+          "name": "Reply"
+        }
+      ],
+      "name": "Reply",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.32
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    }
+  ],
+  "supported-platforms": {
+    "circles": [
+      "watchOS"
+    ],
+    "squares": "shared"
+  }
+}

@@ -1,0 +1,64 @@
+{
+  "fill": {
+    "automatic-gradient": "extended-srgb:0.08235,0.40000,0.93725,1.00000"
+  },
+  "groups": [
+    {
+      "layers": [
+        {
+          "image-name": "Handwriting.svg",
+          "name": "Handwriting"
+        }
+      ],
+      "name": "Handwriting",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.32
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    },
+    {
+      "layers": [
+        {
+          "image-name": "Insert.svg",
+          "name": "Insert"
+        }
+      ],
+      "name": "Insert",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.32
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    },
+    {
+      "layers": [
+        {
+          "image-name": "Message.svg",
+          "name": "Message"
+        }
+      ],
+      "name": "Message",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.32
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    }
+  ],
+  "supported-platforms": {
+    "circles": [
+      "watchOS"
+    ],
+    "squares": "shared"
+  }
+}

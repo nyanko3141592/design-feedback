@@ -1,0 +1,85 @@
+{
+  "fill": {
+    "automatic-gradient": "extended-srgb:0.46667,0.20784,0.85882,1.00000"
+  },
+  "groups": [
+    {
+      "layers": [
+        {
+          "image-name": "Pencil.svg",
+          "name": "Pencil"
+        }
+      ],
+      "name": "Pencil",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.32
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    },
+    {
+      "layers": [
+        {
+          "image-name": "Trail.svg",
+          "name": "Trail"
+        }
+      ],
+      "name": "Trail",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.32
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    },
+    {
+      "layers": [
+        {
+          "image-name": "Insert.svg",
+          "name": "Insert"
+        }
+      ],
+      "name": "Insert",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.32
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    },
+    {
+      "layers": [
+        {
+          "image-name": "Ask.svg",
+          "name": "Ask"
+        },
+        {
+          "image-name": "Answer.svg",
+          "name": "Answer"
+        }
+      ],
+      "name": "Exchange",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.32
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    }
+  ],
+  "supported-platforms": {
+    "circles": [
+      "watchOS"
+    ],
+    "squares": "shared"
+  }
+}
