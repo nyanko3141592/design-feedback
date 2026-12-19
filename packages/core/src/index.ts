@@ -6,7 +6,7 @@ import { check, directory, hash, png, read, stat, write } from "./files.js";
 import { type Context, revision, session } from "./project.js";
 import { type Image, type Manifest, manifest, stamp } from "./review.js";
 export { init, session, sessions, revision } from "./project.js";
-export { manifest, inspect, conversation } from "./review.js";
+export { manifest, inspect, conversation, projectHistory } from "./review.js";
 export { projectRoot, check } from "./files.js";
 
 interface Push {

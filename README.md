@@ -37,6 +37,8 @@ node "$CLI" push 1-home.png -s checkout -m "Updated total"
 
 Read `conversations[0].timeline` for the order of messages. Match `session` and `round` to `turns[]` and `reply_id` to `replies[].id` for the original, annotated image, notes and audio. Check the branch and revision before applying a suggestion. `new_replies` contains IDs archived during this call. A repeated pull retains the history. A project without replies returns `conversations: []`. Use `-s checkout` to narrow the result to one topic on the current branch.
 
+For a long-running project, `pull --context 20 --json` keeps the latest 20 posts plus the posts with new replies, the most recent reply, or pending issues. All replies to each included post stay together. `omitted_turns` counts skipped posts. This limits output only. Run plain `pull --json` for full history. Within each response, use `turns[event.turn_index]` and, for a human message, `turn.replies[event.reply_index]`. Persist IDs across calls because these positions can change.
+
 ## Share with an iPad
 
 SMB is one trial route. [Compare SMB and Taildrive](docs/DESIGN.md) before choosing a provider. Both need device testing.

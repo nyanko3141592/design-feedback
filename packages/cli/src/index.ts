@@ -8,6 +8,7 @@ import {
   projectRoot,
   push,
   conversation,
+  projectHistory,
   manifest,
   inspect,
   close,
@@ -167,29 +168,19 @@ function describe(rounds: Result[], s: ReturnType<typeof context>) {
   };
 }
 type Report = ReturnType<typeof describe>;
-function report(all: Report[]) {
-  const turns = all
-    .flatMap((o) => o.thread.turns)
-    .sort(
-      (a, b) =>
-        a.created.localeCompare(b.created) ||
-        a.session.localeCompare(b.session) ||
-        a.round.localeCompare(b.round, "en", { numeric: true }),
-    );
-  const timeline = turns
-    .flatMap((t) => {
-      const ref = { session: t.session, round: t.round };
-      return [
-        { ...ref, created: t.created, role: "agent", reply_id: null },
-        ...t.replies.map((r) => ({
-          ...ref,
-          role: "human",
-          created: r.created && r.created > t.created ? r.created : t.created,
-          reply_id: r.id,
-        })),
-      ];
-    })
-    .sort((a, b) => a.created.localeCompare(b.created));
+function report(all: Report[], limit?: number) {
+  const required = new Set(
+    all.flatMap((o) =>
+      o.rounds
+        .filter((r) => r.new_ids?.length || r.error || r.pending)
+        .map((r) => r.session + "/" + r.round),
+    ),
+  );
+  const { turns, timeline, omitted_turns } = projectHistory(
+    all.map((o) => o.thread),
+    required,
+    limit,
+  );
   const project = all[0]?.thread;
   const conversations =
     project && turns.some((t) => t.replies.length)
@@ -199,6 +190,7 @@ function report(all: Report[]) {
             project_id: project.project_id,
             turns,
             timeline,
+            omitted_turns,
           },
         ]
       : [];
@@ -229,7 +221,8 @@ function report(all: Report[]) {
       conversations,
       new_replies: fresh,
       issues,
-      ...(only
+      omitted_turns,
+      ...(only && limit === undefined
         ? {
             conversation: only.thread,
             ...only.rounds.at(-1),
@@ -238,9 +231,13 @@ function report(all: Report[]) {
         : {}),
     },
     visible.length
-      ? [project!.project + " · 新着返信 " + fresh.length, ...visible].join(
-          "\n\n",
-        )
+      ? [
+          project!.project +
+            " · 新着返信 " +
+            fresh.length +
+            (omitted_turns ? " · 省略した投稿 " + omitted_turns : ""),
+          ...visible,
+        ].join("\n\n")
       : "返信はまだありません。",
   );
 }
@@ -259,7 +256,12 @@ for (const [name, description] of [
       .requiredOption("--source <text>", "本人の承認を確認した出典");
   else cmd.option("--round <id>", "投稿を指定（既定は会話全体）");
   if (name === "pull")
-    cmd.option("--done <source>", "本人から受けた修正依頼の出典。--round 必須");
+    cmd
+      .option(
+        "--context <n>",
+        "直近の投稿 N 件と新着・最新返信・要確認の投稿を表示（既定は全履歴）",
+      )
+      .option("--done <source>", "本人から受けた修正依頼の出典。--round 必須");
   if (name === "wait")
     cmd.option("--timeout <seconds>", "待機上限。時間切れは終了値 3", "300");
   if (name === "pull" || name === "wait")
@@ -268,6 +270,15 @@ for (const [name, description] of [
       "本人専用の共有で approved.txt を承認として扱う",
     );
   cmd.action(async (opts) => {
+    const limit = opts.context === undefined ? undefined : Number(opts.context);
+    check(
+      limit === undefined || (Number.isSafeInteger(limit) && limit > 0),
+      "--context は1以上の整数で指定してください。",
+    );
+    check(
+      limit === undefined || !opts.round,
+      "--context と --round は同時に指定できません。",
+    );
     if (
       name === "pull" &&
       !options().session &&
@@ -282,7 +293,7 @@ for (const [name, description] of [
           rounds.push(await inspect(s, manifest(s, id), { record: true }));
         all.push(describe(rounds, s));
       }
-      report(all);
+      report(all, limit);
       return;
     }
     const s = context();
@@ -334,11 +345,11 @@ for (const [name, description] of [
         active.closed ||
         results.some((r) => r.error || (r.fresh && r.state === "feedback"))
       ) {
-        report([describe(results, active)]);
+        report([describe(results, active)], limit);
         return;
       }
       if (Date.now() >= deadline) {
-        report([describe(results, active)]);
+        report([describe(results, active)], limit);
         process.exitCode = 3;
         return;
       }

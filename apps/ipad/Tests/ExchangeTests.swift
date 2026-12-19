@@ -144,6 +144,8 @@ final class ExchangeTests: XCTestCase {
     let events = TimelineItem.history(try await exchange.scan(root).turns)
     XCTAssertEqual(events.map { $0.turn.post.session }, ["demo", "second", "demo"])
     XCTAssertEqual(events.last?.message?.screen, "home")
+    XCTAssertEqual(events.last?.postID, events.first?.id)
+    XCTAssertNotEqual(events.last?.postID, events[1].id)
     XCTAssertEqual(Set(events.map(\.id)).count, 3)
   }
 }

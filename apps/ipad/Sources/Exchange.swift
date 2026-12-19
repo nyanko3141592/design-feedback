@@ -40,7 +40,8 @@ struct Turn: Identifiable {
 struct TimelineItem: Identifiable {
   let turn: Turn
   let message: Message?
-  var id: String { turn.id + "/" + (message?.id ?? "post") }
+  var postID: String { turn.id + "/post" }
+  var id: String { message.map { turn.id + "/" + $0.id } ?? postID }
   var created: String {
     guard let message, !message.created.isEmpty else { return turn.post.created }
     return max(turn.post.created, message.created)

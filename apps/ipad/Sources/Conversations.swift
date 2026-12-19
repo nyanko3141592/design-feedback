@@ -87,6 +87,7 @@ struct Conversations: View {
   @State private var selection: String?
   @State private var editor: Picture?
   @State private var sent: String?
+  @State private var returnTo: String?
   @State private var picking = false
   @State private var settings = false
   private var threads: [Turn] {
@@ -97,7 +98,7 @@ struct Conversations: View {
     NavigationSplitView {
       List(selection: $selection) {
         if let notice = inbox.notice { Text(notice).foregroundStyle(.orange).font(.callout) }
-        ForEach(threads) { turn in
+        ForEach(threads, id: \.post.project.id) { turn in
           VStack(alignment: .leading, spacing: 6) {
             Text(turn.post.project.name).font(.headline)
             Text(turn.post.message).lineLimit(2).font(.subheadline).foregroundStyle(.secondary)
@@ -132,7 +133,13 @@ struct Conversations: View {
             LazyVStack(alignment: .leading, spacing: 32) {
               ForEach(items) { event in
                 if let message = event.message {
-                  ReplyCard(turn: event.turn, message: message, exchange: inbox.exchange) {
+                  ReplyCard(
+                    turn: event.turn, message: message, exchange: inbox.exchange,
+                    showPost: {
+                      returnTo = event.id
+                      proxy.scrollTo(event.postID, anchor: .top)
+                    }
+                  ) {
                     editor = $0
                   }
                 } else {
@@ -142,14 +149,35 @@ struct Conversations: View {
             }.padding(28)
           }
           .defaultScrollAnchor(items.count == 1 ? .top : .bottom)
+          .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+              if let returnTo, items.contains(where: { $0.id == returnTo }) {
+                Button("返信に戻る", systemImage: "arrow.uturn.forward") {
+                  proxy.scrollTo(returnTo, anchor: .bottom)
+                  self.returnTo = nil
+                }.accessibilityIdentifier("back-to-reply")
+              }
+              if let last = items.last, items.count > 1 {
+                Button("最新へ", systemImage: "arrow.down.to.line") {
+                  proxy.scrollTo(last.id, anchor: .bottom)
+                  returnTo = nil
+                }.accessibilityIdentifier("latest-message")
+              }
+            }
+          }
           .onChange(of: items.map(\.id)) { _, ids in
             if let sent, ids.contains(sent) {
               withAnimation { proxy.scrollTo(sent, anchor: .bottom) }
+              returnTo = nil
               self.sent = nil
             }
           }
         }
         .id(current.post.project.id)
+        .onChange(of: current.post.project.id, initial: true) { _, id in
+          selection = id
+          returnTo = nil
+        }
         .background(Color(uiColor: .systemGroupedBackground))
         .navigationTitle(current.post.project.name)
         .navigationBarTitleDisplayMode(.inline)
@@ -247,6 +275,7 @@ struct ReplyCard: View {
   let turn: Turn
   let message: Message
   let exchange: Exchange
+  let showPost: () -> Void
   let open: (Picture) -> Void
   var body: some View {
     if let screen = turn.post.images.first(where: { $0.id == message.screen }) {
@@ -261,8 +290,11 @@ struct ReplyCard: View {
             Text(time, format: .dateTime.month().day().hour().minute()).font(.subheadline)
           }
         }.foregroundStyle(.indigo)
-        Label(turn.post.message, systemImage: "arrowshape.turn.up.left").lineLimit(2).font(.callout)
-          .foregroundStyle(.secondary)
+        Button(action: showPost) {
+          Label(turn.post.message, systemImage: "arrowshape.turn.up.left").lineLimit(2).font(
+            .callout)
+        }.accessibilityLabel("元の投稿へ、" + turn.post.message).accessibilityIdentifier(
+          "source-" + message.id)
         Button {
           open(item)
         } label: {

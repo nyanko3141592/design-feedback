@@ -23,6 +23,8 @@ See the [SMB and Taildrive test plan](../../docs/DESIGN.md). Neither route has b
 4. Tap a screenshot to mark that post as seen. Draw with Apple Pencil, or enable finger drawing. Use the original toggle to compare. Add text or record a voice note if needed. Tap **返信を送る** to add a message. Tap the original for a fresh drawing or open a previous image reply to draw on top of it.
 5. On the Mac, run `design-feedback pull --json` in the same conversation. Inspect `conversations[0].timeline` and `conversations[0].turns` for the image and its replies.
 
+Tap the quoted message above an image reply to jump to the original post. Use **返信に戻る** to return to that reply or **最新へ** to jump to the end of the project timeline.
+
 The app refreshes on launch, foreground entry, manual refresh and every 30 seconds while active. It does not continuously poll in the background. A successful save means the file provider accepted a read-back. Network synchronization can follow later. If a write fails, keep the editor open and retry. Unsaved drawings do not survive app termination. Every send creates a new `messages/<uuid>/` directory under the original post. The app writes the attachment hashes in `message.json` last. Multiple drawings survive between pulls.
 
 ## Testing boundaries

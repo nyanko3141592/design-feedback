@@ -341,3 +341,59 @@ test("text posts keep the previous image reference and never close the conversat
   assert.equal(next.manifest.images[0].change, "同一");
   assert.equal(call("pull").conversation.turns.length, 3);
 });
+
+test("a short history keeps late replies, indexes their full context and never trims storage", (t) => {
+  const { start, ok, run } = fixture(t);
+  const first = start();
+  const call = (...args) => ok("-s", "demo", ...args);
+  const second = call("push", "1-home.png");
+  fs.writeFileSync(join(first.path, "1-home.txt"), "初回の指摘");
+  call("pull");
+  for (let i = 0; i < 4; i++) call("push", "-m", "続き" + i);
+  fs.writeFileSync(join(first.path, "1-home.txt"), "追記");
+  fs.writeFileSync(join(second.path, "1-home.txt"), "別の指摘");
+  assert.equal(run("pull", "--context", "0").code, 1);
+  assert.equal(run("pull", "--context", "1", "--round", "r001").code, 1);
+  const view = ok("pull", "--context", "1");
+  assert.equal(view.new_replies.length, 2);
+  assert.equal(view.rounds, undefined);
+  assert.equal(view.omitted_turns, 3);
+  const { turns, timeline } = view.conversations[0];
+  assert.deepEqual(
+    turns.map((t) => t.round),
+    ["r001", "r002", "r006"],
+  );
+  assert.equal(turns[0].replies.length, 2);
+  for (const event of timeline) {
+    const post = turns[event.turn_index];
+    assert.equal(post.round, event.round);
+    if (event.role === "human")
+      assert.equal(post.replies[event.reply_index].id, event.reply_id);
+    else assert.equal(event.reply_index, null);
+  }
+  const again = call("pull", "--context", "1");
+  assert.equal(again.conversations[0].turns.length, 2);
+  assert.deepEqual(again.new_replies, []);
+  assert.equal(ok("pull").conversations[0].turns.length, 6);
+});
+
+test("the history index preserves numeric order across r999 and r1000 at equal timestamps", async () => {
+  const { projectHistory } = await import("../packages/core/dist/index.js");
+  const turns = Array.from({ length: 1001 }, (_, index) => ({
+    created: "2026-12-19T00:00:00.000Z",
+    session: "demo",
+    round: "r" + String(1001 - index).padStart(3, "0"),
+    replies: [],
+  }));
+  turns
+    .at(-1)
+    .replies.push({ id: "late", created: "2026-12-20T00:00:00.000Z" });
+  const view = projectHistory([{ turns }], new Set(), 3);
+  assert.deepEqual(
+    view.turns.map((t) => t.round),
+    ["r001", "r999", "r1000", "r1001"],
+  );
+  assert.equal(view.omitted_turns, 997);
+  assert.equal(view.timeline.at(-1).turn_index, 0);
+  assert.equal(view.timeline.at(-1).reply_index, 0);
+});

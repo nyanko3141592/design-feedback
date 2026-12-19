@@ -495,3 +495,58 @@ export function conversation(s: Context, results: Reply[]) {
   });
   return { project: s.project, session: s.id, turns };
 }
+
+export function projectHistory(
+  threads: ReturnType<typeof conversation>[],
+  required: Set<string>,
+  limit?: number,
+) {
+  const ordered = threads
+    .flatMap((thread) => thread.turns)
+    .sort(
+      (a, b) =>
+        a.created.localeCompare(b.created) ||
+        a.session.localeCompare(b.session) ||
+        a.round.localeCompare(b.round, "en", { numeric: true }),
+    );
+  // Limit the view only after collecting all replies, including late ones.
+  const keep = new Set(ordered.slice(limit === undefined ? 0 : -limit));
+  if (limit !== undefined) {
+    let latest: (typeof ordered)[number] | undefined;
+    let lastTime = "";
+    for (const turn of ordered) {
+      if (required.has(turn.session + "/" + turn.round)) keep.add(turn);
+      for (const reply of turn.replies) {
+        const time = reply.created ?? turn.created;
+        if (time >= lastTime) {
+          lastTime = time;
+          latest = turn;
+        }
+      }
+    }
+    if (latest) keep.add(latest);
+  }
+  const turns = ordered.filter((turn) => keep.has(turn));
+  const timeline = turns
+    .flatMap((t, turn_index) => {
+      const ref = { turn_index, session: t.session, round: t.round };
+      return [
+        {
+          ...ref,
+          created: t.created,
+          role: "agent",
+          reply_id: null,
+          reply_index: null,
+        },
+        ...t.replies.map((r, reply_index) => ({
+          reply_index,
+          ...ref,
+          role: "human",
+          created: r.created && r.created > t.created ? r.created : t.created,
+          reply_id: r.id,
+        })),
+      ];
+    })
+    .sort((a, b) => a.created.localeCompare(b.created));
+  return { turns, timeline, omitted_turns: ordered.length - turns.length };
+}
