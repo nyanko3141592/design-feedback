@@ -153,4 +153,15 @@ final class ExchangeTests: XCTestCase {
     XCTAssertNotEqual(events.last?.postID, events[1].id)
     XCTAssertEqual(Set(events.map(\.id)).count, 3)
   }
+
+  func testSyncEndpointIsAnExplicitMagicDNSOrigin() {
+    XCTAssertNotNil(SyncClient.endpoint("http://mini.example.ts.net:8787/"))
+    for invalid in [
+      "http://example.org:8787", "http://mini.example.ts.net:8787/other",
+      "http://user@mini.example.ts.net:8787", "http://mini.example.ts.net:8787?token=abc",
+      "http://mini.example.ts.net:8787.example.org",
+    ] {
+      XCTAssertNil(SyncClient.endpoint(invalid))
+    }
+  }
 }

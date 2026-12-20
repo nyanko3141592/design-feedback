@@ -86,7 +86,7 @@ enum ExchangeError: LocalizedError {
   case unavailable, invalid, conflict
   var errorDescription: String? {
     switch self {
-    case .unavailable: "共有フォルダを開けません。Tailscale と「ファイル」の接続を確認してください。"
+    case .unavailable: "接続先を開けません。Tailscale と接続設定を確認してください。"
     case .invalid: "投稿のファイルが不足しているか、形式に問題があります。"
     case .conflict: "別の端末で更新されています。投稿を開き直してください。"
     }
@@ -165,8 +165,9 @@ actor Exchange {
     return post
   }
 
-  func scan(_ root: URL) throws -> (turns: [Turn], skipped: Int) {
-    try access(root) {
+  func scan(_ root: URL) async throws -> (turns: [Turn], skipped: Int) {
+    if !root.isFileURL { return try await SyncClient.scan(root) }
+    return try access(root) {
       var turns: [Turn] = []
       var skipped = 0
       for session in try children(root) where folder(session) {
@@ -241,7 +242,11 @@ actor Exchange {
     else { throw ExchangeError.conflict }
   }
 
-  func open(_ item: Picture) throws -> Attachment {
+  func open(_ item: Picture) async throws -> Attachment {
+    if !item.turn.root.isFileURL { return try await SyncClient.open(item) }
+    return try openFile(item)
+  }
+  private func openFile(_ item: Picture) throws -> Attachment {
     try access(item.turn.root) {
       try verify(item)
       let original = try read(item.url(item.screen.name))
@@ -271,6 +276,7 @@ actor Exchange {
   }
 
   func seen(_ item: Picture) throws {
+    guard item.turn.root.isFileURL else { return }
     try access(item.turn.root) {
       try verify(item)
       try write(Data(item.turn.post.token.utf8), item.url("seen.txt"))
@@ -280,16 +286,20 @@ actor Exchange {
   func save(
     _ item: Picture, baseline: Attachment, ink: Data?, text: String?, audio: Data?,
     id: UUID = UUID()
-  ) throws {
+  ) async throws {
+    var files = [String: Data]()
+    files["ink.png"] = ink
+    if let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      files["note.txt"] = Data(text.utf8)
+    }
+    files["voice.m4a"] = audio
+    guard !files.isEmpty else { throw ExchangeError.invalid }
+    guard digest(baseline.original) == item.screen.hash else { throw ExchangeError.conflict }
+    if !item.turn.root.isFileURL {
+      return try await SyncClient.send(item, id: id, files: files)
+    }
     try access(item.turn.root) {
-      guard try open(item).original == baseline.original else { throw ExchangeError.conflict }
-      var files = [String: Data]()
-      files["ink.png"] = ink
-      if let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-        files["note.txt"] = Data(text.utf8)
-      }
-      files["voice.m4a"] = audio
-      guard !files.isEmpty else { throw ExchangeError.invalid }
+      guard try openFile(item).original == baseline.original else { throw ExchangeError.conflict }
       let root = item.url("messages")
       let key = id.uuidString.lowercased()
       let dir = root.appending(path: key)
@@ -321,8 +331,14 @@ actor Exchange {
     }
   }
 
-  func summary(_ item: Picture) throws -> (text: String, audio: Bool) {
-    try access(item.turn.root) {
+  func summary(_ item: Picture) async throws -> (text: String, audio: Bool) {
+    if !item.turn.root.isFileURL {
+      let text = try await SyncClient.attachment(item, "note.txt")
+      return (
+        String(decoding: text ?? Data(), as: UTF8.self), item.message?.files["voice.m4a"] != nil
+      )
+    }
+    return try access(item.turn.root) {
       (
         String(decoding: try part(item, "note.txt") ?? Data(), as: UTF8.self),
         item.message?.files["voice.m4a"] != nil
@@ -330,18 +346,25 @@ actor Exchange {
     }
   }
 
-  func thumbnail(_ item: Picture) throws -> Data {
-    try access(item.turn.root) {
-      let data = try part(item, "ink.png") ?? read(item.url(item.screen.name))
-      guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-        let image = CGImageSourceCreateThumbnailAtIndex(
-          source, 0,
-          [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceThumbnailMaxPixelSize: 620,
-          ] as CFDictionary), let small = UIImage(cgImage: image).pngData()
+  func thumbnail(_ item: Picture) async throws -> Data {
+    let data: Data
+    if item.turn.root.isFileURL {
+      data = try access(item.turn.root) {
+        try part(item, "ink.png") ?? read(item.url(item.screen.name))
+      }
+    } else {
+      guard let bytes = try await SyncClient.attachment(item, item.message == nil ? nil : "ink.png")
       else { throw ExchangeError.invalid }
-      return small
+      data = bytes
     }
+    guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+      let image = CGImageSourceCreateThumbnailAtIndex(
+        source, 0,
+        [
+          kCGImageSourceCreateThumbnailFromImageAlways: true,
+          kCGImageSourceThumbnailMaxPixelSize: 620,
+        ] as CFDictionary), let small = UIImage(cgImage: image).pngData()
+    else { throw ExchangeError.invalid }
+    return small
   }
 }

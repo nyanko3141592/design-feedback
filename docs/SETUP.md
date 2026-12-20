@@ -1,8 +1,8 @@
-# Mac と iPad のセットアップ — v0.1.0
+# Mac と iPad のセットアップ — v0.2.0
 
 [会話の設計](DESIGN.md) · [機能と試験条件](FEATURES.md) · [iPad アプリ](../apps/ipad/README.md)
 
-最初に架空の画面で往復を試す。次に Mac の交換フォルダだけを共有し、iPad で画像を送る。SMB と Taildrive は独立した試験経路。どちらを使うかは実機で往復を比べて決める。専用の HTTP サーバーや外部レビューサービスは不要。
+会話の正本は Mac のフォルダに置く。iPad は Tailscale Serve 経由で画像を取得し、返信を追加する。デモを使う場合は手順1から、既存プロジェクトなら手順2で対象を指定する。SMB と Taildrive の設定は不要。
 
 ## 1. CLI と再現デモ
 
@@ -12,7 +12,7 @@ Node.js 22 以上と pnpm 10 を用意する。以下はリポジトリのルー
 pnpm install --frozen-lockfile
 pnpm test
 CLI="$PWD/packages/cli/dist/index.js"
-node "$CLI" --version
+node "$CLI" --help
 pnpm demo
 ```
 
@@ -20,7 +20,7 @@ pnpm demo
 
 ```sh
 node scripts/demo.mjs "$HOME/DesignFeedbackDemo"
-node "$CLI" -C "$HOME/DesignFeedbackDemo" init --sharing
+PROJECT="$HOME/DesignFeedbackDemo"
 ```
 
 ### シミュレータでの自動往復
@@ -31,23 +31,48 @@ macOS、Xcode、XcodeGen、iOS 26.4 Simulator ランタイムを使用する。�
 scripts/demo-ipad.sh
 ```
 
-専用の一時 iPad を作り、架空の会話を Debug アプリに渡す。単体試験と画面操作試験で、修正版を開いて指で描き、PencilKit の合成結果を送る。Mac にコピーして `pull` を2回行い、画素差、寸法、返信先、重複なしを検査する。成功時は `PASS · CLI → iPad Simulator → PencilKit → CLI` を表示する。試験用端末だけを終了・削除し、ログと画像は表示された一時フォルダに残す。既存のシミュレータや実機にはインストールしない。共有回線と Apple Pencil の試験は別途行う。
+専用の一時 iPad を作り、架空の会話を Debug アプリに渡す。単体試験と画面操作試験で、修正版を開いて指で描き、PencilKit の合成結果を送る。既定は一時的な localhost API 経由。代替のフォルダ経由は `DF_DEMO_MODE=folder scripts/demo-ipad.sh` で試せる。Mac で `pull` を2回行い、画素差、寸法、返信先、重複なしを検査する。成功時は `PASS · CLI → iPad Simulator → PencilKit → CLI` を表示する。試験用端末だけを終了・削除し、ログと画像は表示された一時フォルダに残す。既存のシミュレータや実機にはインストールしない。実機の Apple Pencil 操作は手順5で行う。
 
 ## 2. 対象プロジェクトと共有境界
 
 ```sh
+# デモの場合は手順1の PROJECT をそのまま使う
 PROJECT="/path/to/your/project"
-node "$CLI" -C "$PROJECT" init --sharing
-node "$CLI" -C "$PROJECT" init --sharing --yes
-node "$CLI" -C "$PROJECT" init --sharing --json
+node "$CLI" -C "$PROJECT" init
+node "$CLI" -C "$PROJECT" init --yes
 ```
 
 - 初回はプレビュー。`--yes` で `.feedback/` と必要な Git 除外を作る。Git 外では投稿時に `-s checkout` のように話題名を指定する。`--agents` は必要なプロジェクトだけに追加する。既存の dfb 指示と衝突したら自動で置換しない。
-- `--sharing` はローカルの Tailscale 状態、SMB 登録、ゲスト許可、Taildrive CLI 対応を調べる。`sharing.path` が共有対象、`sharing.name` が推奨共有名。`unknown` や null は未判定。表示された IP・パスを公開物に貼らない。`--yes` を付けても共有、権限、tailnet ポリシーは変更しない。
+- 代替経路用の `init --sharing` はローカルの Tailscale 状態、SMB 登録、ゲスト許可、Taildrive CLI 対応を調べる。`sharing.path` が共有対象、`sharing.name` が推奨共有名。`unknown` や null は未判定。表示された IP・パスを公開物に貼らない。`--yes` を付けても共有、権限、tailnet ポリシーは変更しない。
 - 共有するのは **対象の `.feedback/exchange/` だけ**。非共有の `sessions/`、プロジェクト全体、ホームは選ばない。フォルダ選択画面では ⇧⌘G で表示された絶対パスを入力できる。
-- Mac と iPad の Tailscale を起動し、同じ tailnet への接続を確認する。両経路を比べる際はアプリの接続先を片方ずつ登録する。同じプロジェクトを二重登録すると重複排除によって実際に使った経路が分かりにくい。
+- Mac と iPad の Tailscale を起動し、同じ tailnet への接続を確認する。標準経路では MagicDNS を使用する。
 
-## 3A. SMB
+## 3. Mac の同期 API と Tailscale Serve
+
+同じ Mac ユーザで実行する。Node.js、Python 3、Tailscale CLI が必要。`tailscale serve status --json` で既存サービスを確認し、8787 番が別用途なら上書きしない。API 独自の認証はないため、tailnet の許可を信頼できる端末から Mac の TCP 8787 に絞る。ローカルの他プロセスも API を利用できる。
+
+```sh
+scripts/install-server.sh "$PROJECT/.feedback/exchange"
+launchctl print "gui/$(id -u)/org.design-feedback.sync"
+curl --noproxy '*' -fsS http://127.0.0.1:47831/v1/timeline
+tailscale serve status --json
+tailscale serve --bg --http=8787 http://127.0.0.1:47831
+HOST=$(tailscale status --json | node -pe 'JSON.parse(require("fs").readFileSync(0)).Self.DNSName.slice(0,-1)')
+curl --noproxy '*' -fsS "http://$HOST:8787/v1/timeline"
+tailscale serve status --json
+```
+
+[Serve の --bg](https://tailscale.com/docs/reference/tailscale-cli/serve) で端末・Tailscale 再起動後も設定を維持する。8787 の HTTP 転送先が上記 loopback で、Foreground や AllowFunnel に対象設定がないことを確認する。Funnel は有効化しない。HTTP は tailnet の WireGuard 経由で使い、HTTPS 証明書は不要。
+
+**更新と復帰**　スクリプトは Node 実行ファイルと API、pngjs を `~/Library/Application Support/DesignFeedback/` にコピーし、ユーザの LaunchAgent を登録する。起動はログイン後で、プロセス終了時は KeepAlive が再起動する。開発ボリュームの再マウントは不要。VM 移動時はホーム、交換先の絶対パス、Tailscale の端末状態を維持する。移動後は上記の状態表示と2つの GET を再確認する。更新やパス変更時はインストールを再実行する。既存のサービス1件が新しい交換先に切り替わる。端末を作り直した場合は Serve を再設定し、アプリの URL も合わせる。
+
+**デモ専用の疎通試験**　手順1のデモを配信している場合のみ `node scripts/check-sync.mjs "$HOME/DesignFeedbackDemo" "http://$HOST:8787"` を実行する。投稿と赤丸付きの返信を1件ずつ追加し、同じ返信の再送と pull 2回で新着が1件、0件となることを確認する。デモの未取込返信も取り込むため、本人の送信前に行う。
+
+**停止**　この用途の転送だけを `tailscale serve --http=8787 off` で解除し、`launchctl bootout "gui/$(id -u)/org.design-feedback.sync"` を実行する。次のログインからも停止するには `~/Library/LaunchAgents/org.design-feedback.sync.plist` を退避する。会話データはそのまま残る。
+
+### 代替 A　SMB
+
+代替接続ではアプリの歯車 → フォルダ → 交換フォルダを追加で、セッションの親である交換先を選択する。以下の A・B は標準接続なら飛ばす。
 
 **Mac の管理者操作**　[macOS のファイル共有](https://support.apple.com/guide/mac-help/set-up-file-sharing-on-mac-mh17131/mac)を開く。システム設定 → 一般 → 共有 → ファイル共有の詳細で、既存の共有とゲスト許可を先に確認する。意図しない既存共有を公開したままサービスを有効にしない。
 
@@ -56,7 +81,7 @@ node "$CLI" -C "$PROJECT" init --sharing --json
 3. Mac で `/usr/sbin/sharing -l` と `init --sharing` を再確認する。登録だけでは接続や書き込みの成功を意味しない。
 4. [iPad の「ファイル」](https://support.apple.com/guide/ipad/ipad8139864c/ipados)で「サーバへ接続」を選び、`smb://<Mac の Tailscale IPv4 または MagicDNS 名>` を指定。登録ユーザでログインし、共有先を開く。
 
-## 3B. Taildrive
+### 代替 B　Taildrive
 
 **tailnet 管理者の操作**　[Taildrive 公式手順](https://tailscale.com/docs/features/taildrive)の nodeAttrs で Mac に `drive:share`、iPad に `drive:access` を指定する。grants は対象の iPad から Mac に限定し、アプリ権限 `tailscale.com/cap/drive` の `shares` に実際の共有名、`access` に `rw` を指定する。既存ポリシーに統合し、他の許可で対象が広がっていないか確認する。共有用の別パスワードは不要。iPad は共有を開く側。
 
@@ -78,18 +103,19 @@ defaults write io.tailscale.ipn.macos FileSharingConfiguration -string show
 iPadOS 17 以上を対象とする。Xcode に開発アカウント、署名用証明書と秘密鍵、対象端末を含む有効な開発プロファイルが必要。固有の Team ID や署名済みアプリはリポジトリに含めない。
 
 ```sh
-DEVELOPMENT_TEAM="<Team ID>" scripts/build-ipad.sh
+DF_SERVER_HOST="$HOST" DEVELOPMENT_TEAM="<Team ID>" scripts/build-ipad.sh
 APP="$PWD/apps/ipad/DerivedData/Build/Products/Release-iphoneos/DesignFeedback.app"
 codesign --verify --deep --strict "$APP"
 xcrun devicectl list devices
 xcrun devicectl device install app --device "<対象 iPad の識別子>" "$APP"
+xcrun devicectl device process launch --device "<対象 iPad の識別子>" com.nyanko3141592.DesignFeedback
 ```
 
-ビルドは Xcode の自動署名と既存プロファイルを使う。署名に失敗したら `apps/ipad` で `xcodegen generate` 後、Xcode の Signing & Capabilities でチーム、Bundle ID、端末登録を確認する。永続設定は `project.yml` 側に反映する。接続時は iPad をロック解除し、必要ならコンピュータの信頼とデベロッパモードを有効にする。インストールは実機を接続してから行う。
+`DF_SERVER_HOST` はポート・末尾のドットを除いた完全な MagicDNS 名。省略時はビルドする Mac から自動取得する。ビルドは Xcode の自動署名と既存プロファイルを使う。署名に失敗したら `apps/ipad` で `xcodegen generate` 後、Xcode の Signing & Capabilities でチーム、Bundle ID、端末登録を確認する。永続設定は `project.yml` 側に反映する。接続時は iPad をロック解除し、必要ならコンピュータの信頼とデベロッパモードを有効にする。インストールは実機を接続してから行う。
 
 ## 5. 本人とエージェントの一往復
 
-1. アプリのフォルダボタンから交換ルートを選ぶ。投稿ごとのサブフォルダを選ばない。起動・復帰・前面30秒ごと・手動更新で会話が集まる。
+1. アプリを起動する。歯車 → 接続設定で Tailscale Serve と `http://<Mac>.<tailnet>.ts.net:8787` を確認する。変更後は「接続」を押す。起動・復帰・前面30秒ごと・手動更新で会話が集まる。
 2. エージェントは次のように発言し、作業を続ける。画像は指定したものだけを投稿する。`--author` は共有用の表示名。入力 PNG の相対パスはコマンドを実行した場所が基準。
 
 ```sh
@@ -105,10 +131,10 @@ node "$CLI" -C "$PROJECT" pull --context 20 --json
 
 | 症状 | 確認する順序 |
 |---|---|
+| 会話が開けない | localhost の GET → `~/Library/Logs/DesignFeedback/sync.err` → Serve の状態 → 完全な MagicDNS 名とポート → 両端の接続と権限 → `sync.log` の HTTP 状態 |
+| 返信に失敗 | 編集画面を保持して再接続。409 は投稿や返信の競合なので別内容で上書きしない。添付サイズと形式は [API 契約](../apps/server/README.md) を確認 |
 | SMB が開けない | Tailscale 接続 → TCP 445 → ファイル共有のオン・オフ → 登録ユーザ → 交換先と下位フォルダの権限 |
 | Taildrive が空、接続リセット、403 | 接続状態 → 端末属性 → 共有名と grants → WebDAV プロバイダ。Mac 自身の入口を開く試験と iPad からの試験は分ける |
 | 「ファイル」には見えるがアプリに出ない | フォルダ選択可否 → ルート直下のセッション → 投稿の round.json と PNG → 接続先再登録 |
 | 保存できない | 共有の書き込み・一時ファイル改名・再読込を確認。編集中は閉じず再接続。未送信の描画はアプリ終了後に復元できない |
-| Mac に届かない | プロバイダの同期 → 投稿先と UUID → message.json と添付 → pull の issues。終了値2なら同期完了後に再試行。再 pull の新着0件は正常 |
-
-両経路とも[実機試験表](FEATURES.md)に、収集 → 表示 → 描画 → 同じフォルダへの保存 → Mac 側の検知を記録する。各3往復と切断復帰1回を行い、Apple Pencil の追従、遅延、パームリジェクション、筆圧、消去、undo、保存、音声、許可外端末からの拒否を確認する。
+| Mac に届かない | API の reply 201/200 またはプロバイダの同期 → 投稿先と UUID → message.json と添付 → pull の issues。終了値2なら同期完了後に再試行。再 pull の新着0件は正常 |

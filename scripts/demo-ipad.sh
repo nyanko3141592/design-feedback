@@ -9,7 +9,9 @@ echo "Demo directory: $tmp"
 cd apps/ipad
 xcodegen generate
 device=$(xcrun simctl create "Design Feedback Demo" com.apple.CoreSimulator.SimDeviceType.iPad-Air-11-inch-M2 "${IOS_RUNTIME:-com.apple.CoreSimulator.SimRuntime.iOS-26-4}")
+server_pid=""
 cleanup() {
+  if [[ -n "$server_pid" ]]; then kill "$server_pid" 2>/dev/null || true; fi
   xcrun simctl shutdown "$device" >/dev/null 2>&1 || true
   xcrun simctl delete "$device"
 }
@@ -23,9 +25,25 @@ build=(xcodebuild -project DesignFeedback.xcodeproj -scheme ConversationDemo
 bundle=com.nyanko3141592.DesignFeedback
 xcrun simctl install "$device" "$tmp/build/Build/Products/Debug-iphonesimulator/DesignFeedback.app"
 documents() { xcrun simctl get_app_container "$device" "$bundle" data; }
-cp -R "$root/.feedback/exchange" "$(documents)/Documents/exchange"
+if [[ "${DF_DEMO_MODE:-http}" == folder ]]; then
+  cp -R "$root/.feedback/exchange" "$(documents)/Documents/exchange"
+else
+  cd "$base"
+  node --input-type=module - "$root/.feedback/exchange" "$tmp/port" <<'JS' &
+import {serve} from "./apps/server/server.mjs";
+import {writeFileSync} from "node:fs";
+const server=serve(process.argv[2],0);
+server.on("listening",()=>writeFileSync(process.argv[3],String(server.address().port)));
+JS
+  server_pid=$!
+  cd apps/ipad
+  for i in {1..50}; do [[ -s "$tmp/port" ]] && break; sleep 0.1; done
+  cp "$tmp/port" "$(documents)/Documents/demo-port"
+fi
 "${build[@]}" test-without-building
-cp -R "$(documents)/Documents/exchange/" "$root/.feedback/exchange/"
+if [[ -z "$server_pid" ]]; then
+  cp -R "$(documents)/Documents/exchange/" "$root/.feedback/exchange/"
+fi
 cd "$base"
 node --input-type=module - "$root" <<'JS'
 import assert from "node:assert/strict";

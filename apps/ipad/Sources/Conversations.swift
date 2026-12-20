@@ -14,6 +14,19 @@ final class Inbox: ObservableObject {
   private var turns: [Turn] = []
   @Published var timeline: [TimelineItem] = []
   @Published var roots: [URL] = []
+  @Published var server: String =
+    UserDefaults.standard.string(forKey: "syncServer") ?? SyncClient.defaultURL
+  @Published var useFolders = UserDefaults.standard.bool(forKey: "useFolders")
+  var sources: [URL] { useFolders ? roots : [SyncClient.endpoint(server)].compactMap { $0 } }
+  func connect(_ url: String, folders: Bool) {
+    useFolders = folders
+    server = url.trimmingCharacters(in: .whitespacesAndNewlines)
+    UserDefaults.standard.set(useFolders, forKey: "useFolders")
+    UserDefaults.standard.set(server, forKey: "syncServer")
+    turns = []
+    timeline = []
+    Task { await refresh() }
+  }
   @Published var notice: String?
   @Published var scanning = false
   private let key = "exchangeRoots"
@@ -31,7 +44,13 @@ final class Inbox: ObservableObject {
     }
     #if DEBUG
       if ProcessInfo.processInfo.arguments.contains("--local-demo") {
+        useFolders = true
         roots = [URL.documentsDirectory.appending(path: "exchange")]
+        let marker = URL.documentsDirectory.appending(path: "demo-port")
+        if let raw = try? String(contentsOf: marker, encoding: .utf8), let port = UInt16(raw) {
+          useFolders = false
+          server = "http://127.0.0.1:" + String(port)
+        }
       }
     #endif
   }
@@ -63,18 +82,27 @@ final class Inbox: ObservableObject {
       var seen = Set<String>()
       var next: [Turn] = []
       var issues: [String] = []
-      if failed { issues.append("共有先を再登録してください。") }
-      for root in roots {
+      if useFolders && failed { issues.append("共有先を再登録してください。") }
+      if !useFolders && sources.isEmpty { issues.append("接続設定で Mac の MagicDNS URL を入力してください。") }
+      let current = sources
+      for root in current {
         do {
           let result = try await exchange.scan(root)
           if result.skipped > 0 { issues.append("読み込み待ちの投稿・返信が \(result.skipped) 件あります。") }
           for turn in result.turns where seen.insert(turn.id).inserted { next.append(turn) }
         } catch {
-          issues.append(root.lastPathComponent + " に接続できません。接続を確認して再読み込みしてください。")
+          issues.append(
+            root.isFileURL
+              ? "共有フォルダを開けません。"
+              : "Mac に接続できません。Tailscale と URL を確認してください。 " + error.localizedDescription)
           for turn in turns where turn.root == root && seen.insert(turn.id).inserted {
             next.append(turn)
           }
         }
+      }
+      guard current == sources else {
+        pending = true
+        continue
       }
       turns = next.sorted { $0.post.created > $1.post.created }
       timeline = TimelineItem.history(turns)
@@ -92,6 +120,13 @@ struct Conversations: View {
   @State private var returnTo: String?
   @State private var picking = false
   @State private var settings = false
+  @State private var draft = ""
+  @State private var folders = false
+  private func editConnection() {
+    draft = inbox.server
+    folders = inbox.useFolders
+    settings = true
+  }
   private var threads: [TimelineItem] {
     var keys = Set<String>()
     return inbox.timeline.reversed().filter { keys.insert($0.turn.post.project.id).inserted }
@@ -108,19 +143,14 @@ struct Conversations: View {
           }.padding(.vertical, 6).tag(turn.post.project.id)
         }
         if threads.isEmpty {
-          Button("交換フォルダを追加", systemImage: "folder.badge.plus") { picking = true }
+          Button("接続設定", systemImage: "gearshape") { editConnection() }
         }
       }
       .navigationTitle("会話")
       .refreshable { await inbox.refresh() }
       .toolbar {
         ToolbarItem(placement: .topBarLeading) {
-          Menu {
-            Button("交換フォルダを追加", systemImage: "folder.badge.plus") { picking = true }
-            Button("接続先を管理", systemImage: "externaldrive") { settings = true }
-          } label: {
-            Label("接続先", systemImage: "folder")
-          }
+          Button("接続設定", systemImage: "gearshape") { editConnection() }
         }
         ToolbarItem {
           Button("再読み込み", systemImage: "arrow.clockwise") { Task { await inbox.refresh() } }
@@ -192,13 +222,11 @@ struct Conversations: View {
           Label("画像で会話に参加する", systemImage: "pencil.and.scribble")
         } description: {
           Text(
-            inbox.notice
-              ?? (inbox.roots.isEmpty
-                ? "Mac の共有先に接続し、exchange フォルダを選んでください。" : "エージェントの発言がここに並びます。画像を開いて描き込めます。")
+            inbox.notice ?? (inbox.scanning ? "会話を読み込んでいます…" : "エージェントの発言がここに並びます。画像を開いて描き込めます。")
           )
         } actions: {
-          Button(inbox.roots.isEmpty ? "フォルダを選ぶ" : "再読み込み") {
-            if inbox.roots.isEmpty { picking = true } else { Task { await inbox.refresh() } }
+          Button("接続設定") {
+            editConnection()
           }.buttonStyle(.borderedProminent)
         }
       }
@@ -208,22 +236,50 @@ struct Conversations: View {
       do {
         let url = try result.get()
         inbox.configure(inbox.roots.filter { $0 != url } + [url])
+        inbox.connect(inbox.server, folders: true)
       } catch { inbox.notice = error.localizedDescription }
     }
     .sheet(isPresented: $settings) {
       NavigationStack {
-        List {
-          ForEach(inbox.roots, id: \.self) { url in
-            VStack(alignment: .leading) {
-              Text(url.lastPathComponent)
-              Text(url.path).font(.caption).foregroundStyle(.secondary)
+        Form {
+          Picker("接続方法", selection: $folders) {
+            Text("Tailscale Serve").tag(false)
+            Text("フォルダ").tag(true)
+          }.pickerStyle(.segmented)
+          if folders {
+            Section("SMB・Taildrive などの代替接続") {
+              ForEach(inbox.roots, id: \.self) { url in Text(url.path).font(.caption) }
+                .onDelete { offsets in
+                  var roots = inbox.roots
+                  roots.remove(atOffsets: offsets)
+                  inbox.configure(roots)
+                }
+              Button("交換フォルダを追加") {
+                settings = false
+                picking = true
+              }
             }
-          }.onDelete { offsets in
-            var roots = inbox.roots
-            roots.remove(atOffsets: offsets)
-            inbox.configure(roots)
+          } else {
+            Section("Mac の URL") {
+              TextField("http://mac.example.ts.net:8787", text: $draft).keyboardType(.URL)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+              if SyncClient.endpoint(draft) == nil {
+                Text("MagicDNS の完全なホスト名とポート番号を指定してください。").foregroundStyle(.secondary)
+              }
+              if !SyncClient.defaultURL.isEmpty {
+                Button("既定の URL に戻す") { draft = SyncClient.defaultURL }
+              }
+            }
           }
-        }.navigationTitle("接続先").toolbar { Button("完了") { settings = false } }
+        }.navigationTitle("接続設定").toolbar {
+          ToolbarItem(placement: .cancellationAction) { Button("キャンセル") { settings = false } }
+          ToolbarItem(placement: .confirmationAction) {
+            Button("接続") {
+              inbox.connect(draft, folders: folders)
+              settings = false
+            }.disabled(!folders && SyncClient.endpoint(draft) == nil)
+          }
+        }
       }
     }
     .fullScreenCover(item: $editor, onDismiss: { Task { await inbox.refresh() } }) { item in
@@ -358,7 +414,7 @@ struct PreviewTile: View {
       }
       if hasAudio { Label("音声メモ", systemImage: "waveform").font(.caption).foregroundStyle(.indigo) }
     }
-    .task(id: item.id + item.turn.replyVersion) {
+    .task(id: item.turn.root.absoluteString + item.id + item.turn.replyVersion) {
       do {
         if item.message == nil || item.message?.files["ink.png"] != nil {
           image = UIImage(data: try await exchange.thumbnail(item))

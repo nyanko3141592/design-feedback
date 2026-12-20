@@ -2,7 +2,7 @@
 
 Join your coding agents’ conversation with an image. An agent posts a screenshot or a short update. Open the [iPad app](apps/ipad/README.md), circle a detail, draw an arrow and send the image into the conversation. The next update appears alongside your earlier drawings. Nobody has to wait for approval.
 
-Each project has a continuous timeline across branches. The Mac CLI and iPad app exchange files without a hosted review service or a dedicated HTTP server. Only messages posted here appear in the timeline. There is no automatic import from other chat apps.
+Each project has a continuous timeline across branches. The Mac keeps the files. A small local API connects the iPad over Tailscale Serve. Only messages posted here appear in the timeline. There is no automatic import from other chat apps.
 
 [セットアップ手順（日本語）](docs/SETUP.md) · [iPad build and connection](apps/ipad/README.md) · [File contract](docs/FEATURES.md)
 
@@ -27,7 +27,7 @@ In your project, start with a real PNG named `1-home.png`.
 ```sh
 cd /path/to/your/project
 node "$CLI" init                   # preview only
-node "$CLI" init --yes --sharing
+node "$CLI" init --yes
 node "$CLI" push 1-home.png -s checkout --author "UI agent" -t "Checkout" \
   -m "Look at the total" -c "1-home.png=Before payment"
 ```
@@ -46,7 +46,20 @@ For a long-running project, `pull --context 20 --json` keeps the latest 20 posts
 
 ## Share with an iPad
 
-Run `node "$CLI" init --sharing` from the project to inspect available routes and find the exact exchange path. This reads local configuration without enabling shares. [Setup and troubleshooting](docs/SETUP.md) covers both routes. Neither has been verified on a physical iPad.
+On the Mac, set `PROJECT` to the absolute project path. From the repository root, check that port 8787 is available and restrict tailnet access to trusted devices. Anyone with access to this port can read posts and reply.
+
+```sh
+scripts/install-server.sh "$PROJECT/.feedback/exchange"
+tailscale serve status --json
+tailscale serve --bg --http=8787 http://127.0.0.1:47831
+DEVELOPMENT_TEAM="<Team ID>" scripts/build-ipad.sh
+```
+
+The [sync API](apps/server/README.md) runs at user login. Serve exposes it inside the tailnet only. The signed app defaults to the build Mac’s MagicDNS URL. Change it under **接続設定**. Follow [setup](docs/SETUP.md) for installation, verification and recovery.
+
+### Optional folder connections
+
+Use `node "$CLI" init --sharing` for local diagnostics. Choose **フォルダ** in the connection settings to use a writable document provider.
 
 **SMB over Tailscale**
 
@@ -89,6 +102,6 @@ pnpm --silent design-feedback --help
 - [Core](packages/core/) owns sessions, snapshots, and the exchange format.
 - [CLI](packages/cli/) exposes the agent workflow.
 - [Features](docs/FEATURES.md) and [design](docs/DESIGN.md) describe the file contract and native iPad experience.
-- `apps/ipad` contains the native SwiftUI client. `apps/server` and `apps/web` are optional future extensions.
+- `apps/ipad` contains the native SwiftUI client. `apps/server` serves one exchange folder. `apps/web` is reserved for future use.
 
 [MIT](LICENSE)

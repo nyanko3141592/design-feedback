@@ -1,5 +1,17 @@
-# apps/server
+# Mac sync API
 
-Mac-side local server. Serves the annotation UI, receives screenshots from the CLI,
-stores feedback files under the target project, and is reachable only over Tailscale.
-No third-party relay. Status: design phase (see docs/DESIGN.md).
+Run `node apps/server/server.mjs "$PROJECT/.feedback/exchange"` from the repository root after installing dependencies. For persistent operation use the [LaunchAgent and Tailscale Serve instructions](../../docs/SETUP.md). The API binds to `127.0.0.1:47831`. Local processes and permitted tailnet clients have the same access. There is no application login. Never enable Funnel.
+
+One process serves one exchange directory. There is no separate database. The CLI remains the only publisher of posts. Let `P` be `/v1/posts/<session>/<round>`.
+
+| Request | Response |
+| --- | --- |
+| GET /v1/timeline | `{turns: [{post, messages, skipped}], skipped}` in post order |
+| GET P | One entry with schema 1 post and message metadata |
+| GET P/images/<name> | Declared original PNG |
+| GET P/messages/<uuid>/<file> | Declared attachment with a matching SHA-256 digest |
+| POST P/messages | Stored message metadata |
+
+POST JSON with `Content-Type: application/json`. Supply `message` with the existing schema 1 fields `schema, id, screen, token, created, files`. Use a UUID, the target screen ID and post token, an ISO timestamp and a map of filenames to SHA-256 hex digests. Supply `attachments` with the same keys and base64 values. The request limit is 130 MiB. Attach a changed original-size `ink.png`, UTF-8 `note.txt` or `voice.m4a`, alone or together. Notes are limited to 1 MiB and other files to 48 MiB each.
+
+The server stages a complete reply before renaming it to `messages/<uuid>/`. A new reply returns 201. Replaying the same ID and content returns 200. A conflicting reply returns 409. Retry interrupted sends with the same UUID. No update, delete, arbitrary file access or read-receipt route is provided. See [the executable example](../../scripts/check-sync.mjs).

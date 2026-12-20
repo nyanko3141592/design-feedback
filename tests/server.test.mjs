@@ -1,0 +1,159 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createHash, randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import * as fs from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
+import { PNG } from "pngjs";
+import { serve } from "../apps/server/server.mjs";
+
+function png(value, width = 10) {
+  const image = new PNG({ width, height: 12 });
+  image.data.fill(value);
+  return PNG.sync.write(image);
+}
+const digest = (data) => createHash("sha256").update(data).digest("hex");
+const cli = fileURLToPath(
+  new URL("../packages/cli/dist/index.js", import.meta.url),
+);
+async function fixture(t) {
+  const root = fs.mkdtempSync(join(tmpdir(), "design-sync-"));
+  const run = (...args) =>
+    JSON.parse(
+      execFileSync(process.execPath, [cli, "--json", "-s", "demo", ...args], {
+        cwd: root,
+      }),
+    );
+  run("init", "--yes");
+  const original = png(101);
+  fs.writeFileSync(join(root, "1-page.png"), original);
+  const { path, manifest } = run("push", "1-page.png");
+  const exchange = join(root, ".feedback", "exchange");
+  const server = serve(exchange, 0);
+  await once(server, "listening");
+  t.after(() => {
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  assert.equal(server.address().address, "127.0.0.1");
+  const get = (suffix, opts) =>
+    fetch("http://127.0.0.1:" + server.address().port + suffix, opts);
+  const route = "/v1/posts/" + manifest.session + "/" + manifest.round;
+  const send = (body) =>
+    get(route + "/messages", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  function payload(files = { "ink.png": png(130) }) {
+    const message = {
+      schema: 1,
+      id: randomUUID(),
+      screen: "page",
+      token: manifest.token,
+      created: new Date().toISOString(),
+      files: {},
+    };
+    const attachments = {};
+    for (const [key, data] of Object.entries(files)) {
+      message.files[key] = digest(data);
+      attachments[key] = data.toString("base64");
+    }
+    return { message, attachments };
+  }
+  return { path, root, exchange, original, run, route, get, send, payload };
+}
+
+test("sync reads new posts and atomically appends image, voice and text to an older turn", async (t) => {
+  const { path, original, run, route, get, send, payload } = await fixture(t);
+  run("push", "-m", "続き");
+  const feed = await (await get("/v1/timeline")).json();
+  assert.equal(feed.turns.length, 2);
+  assert.equal(feed.skipped, 0);
+  assert.equal(feed.turns[0].post.revision, undefined);
+  const bytes = async (p) => Buffer.from(await (await get(p)).arrayBuffer());
+  assert.deepEqual(await bytes(route + "/images/1-page.png"), original);
+  const files = {
+    "ink.png": png(120),
+    "note.txt": Buffer.from("ここ"),
+    "voice.m4a": Buffer.from("0000ftypM4A  0000"),
+  };
+  const body = payload(files);
+  const results = await Promise.all([send(body), send(body)]);
+  assert.deepEqual(results.map((r) => r.status).sort(), [200, 201]);
+  const id = body.message.id;
+  const entry = await (await get(route)).json();
+  assert.deepEqual(entry.messages, [body.message]);
+  for (const [name, data] of Object.entries(files))
+    assert.deepEqual(await bytes(route + "/messages/" + id + "/" + name), data);
+  const change = payload();
+  change.message.id = id;
+  assert.equal((await send(change)).status, 409);
+  assert.deepEqual(fs.readdirSync(join(path, "messages")), [id]);
+  const pull = run("pull");
+  assert.equal(pull.new_replies.length, 1);
+  assert.equal(
+    pull.conversations[0].turns[0].replies[0].screens[0].comments[0],
+    "ここ",
+  );
+  assert.deepEqual(run("pull").new_replies, []);
+  assert.deepEqual(fs.readFileSync(join(path, "1-page.png")), original);
+});
+
+test("bad attachments and stale messages cannot produce a partial reply", async (t) => {
+  const { path, payload, send, original } = await fixture(t);
+  const wrong = payload();
+  wrong.message.token = randomUUID();
+  assert.equal((await send(wrong)).status, 409);
+  const bad = payload();
+  bad.message.files["ink.png"] = "invalid";
+  for (const v of [
+    bad,
+    payload({ "ink.png": original }),
+    payload({ "ink.png": png(2, 9) }),
+    payload({ "note.txt": Buffer.from(" ") }),
+    payload({ other: original }),
+    payload({ "voice.m4a": original }),
+  ]) {
+    assert.equal((await send(v)).status, 400);
+  }
+  assert.equal(fs.existsSync(join(path, "messages")), false);
+  assert.equal(
+    (await send(payload({ "note.txt": Buffer.from("ok") }))).status,
+    201,
+  );
+});
+
+test("only declared exchange files can be read and replies cannot follow a link", async (t) => {
+  const { path, root, route, get, payload, send } = await fixture(t);
+  assert.throws(() => serve(root, 0));
+  for (const suffix of [
+    "/",
+    "/v1/sessions",
+    route + "/images/round.json",
+    route + "/images/unknown.png",
+    route + "/images/%2fetc",
+    route + "/messages",
+  ]) {
+    assert.equal((await get(suffix)).status, 404);
+  }
+  assert.equal((await get(route, { method: "DELETE" })).status, 405);
+  assert.equal(
+    (await get(route, { headers: { origin: "https://example.com" } })).status,
+    403,
+  );
+  assert.equal(
+    (await get(route + "/messages", { method: "POST", body: "{}" })).status,
+    415,
+  );
+  fs.symlinkSync(root, join(path, "messages"));
+  assert.equal((await send(payload())).status, 404);
+  fs.unlinkSync(join(path, "1-page.png"));
+  fs.symlinkSync(join(root, "1-page.png"), join(path, "1-page.png"));
+  assert.equal((await get(route + "/images/1-page.png")).status, 409);
+  const feed = await (await get("/v1/timeline")).json();
+  assert.equal(feed.skipped, 1);
+});

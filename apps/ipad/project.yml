@@ -7,13 +7,26 @@ settings:
     SWIFT_VERSION: "5.0"
     TARGETED_DEVICE_FAMILY: "2"
     GENERATE_INFOPLIST_FILE: YES
-    MARKETING_VERSION: "0.1.0"
-    CURRENT_PROJECT_VERSION: 1
+    MARKETING_VERSION: "0.2.0"
+    CURRENT_PROJECT_VERSION: 2
 targets:
   DesignFeedback:
     type: application
     platform: iOS
     sources: [Sources]
+    info:
+      path: Generated/Info.plist
+      properties:
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        SyncHost: "$(DF_SERVER_HOST)"
+        NSLocalNetworkUsageDescription: "Tailscale 経由で Mac の会話を読み、画像メッセージを送ります。"
+        NSAppTransportSecurity:
+          NSExceptionDomains:
+            ts.net:
+              NSIncludesSubdomains: true
+              NSExceptionAllowsInsecureHTTPLoads: true
+          NSAllowsLocalNetworking: true
     settings:
       base:
         TARGETED_DEVICE_FAMILY: "2"
