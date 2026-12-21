@@ -243,3 +243,39 @@ test("registered roots isolate posts and replies, with a stable default for old 
   assert.equal(feed.turns.length, 1);
   assert.equal(feed.turns[0].post.project.id, second.id);
 });
+
+test("iPad topics survive retries and disappear from pull after the first post", async (t) => {
+  const { root, get } = await fixture(t);
+  const project = (await (await get("/v1/projects")).json()).projects[0].id;
+  const route = "/projects/" + project + "/v1/threads";
+  const topic = {
+    project,
+    target: "ipad-" + randomUUID().replaceAll("-", ""),
+    created: new Date().toISOString(),
+    title: "旅程の地図",
+  };
+  const send = async (changes) =>
+    (
+      await get(route, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...topic, ...changes }),
+      })
+    ).status;
+  const run = (...args) =>
+    JSON.parse(
+      execFileSync(process.execPath, [cli, "--json", ...args], { cwd: root }),
+    );
+  assert.equal(await send({ project: randomUUID() }), 400);
+  assert.equal(await send({ target: "../out" }), 400);
+  assert.equal(await send({ title: "\n" }), 400);
+  assert.equal(await send({}), 200);
+  assert.equal(await send({}), 200);
+  assert.equal(await send({ title: "changed" }), 409);
+  assert.deepEqual(await (await get(route)).json(), [topic]);
+  assert.deepEqual(run("pull").thread_requests, [topic]);
+  assert.deepEqual(run("pull").thread_requests, [topic]);
+  run("push", "-s", topic.target, "-m", "地図案");
+  assert.equal(run("pull").thread_requests, undefined);
+  assert.deepEqual(await (await get(route)).json(), [topic]);
+});

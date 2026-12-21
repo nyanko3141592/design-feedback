@@ -76,11 +76,14 @@ const pull = () => JSON.parse(execFileSync(process.execPath,
 const other = JSON.parse(execFileSync(process.execPath,
   ["packages/cli/dist/index.js", "-C", process.argv[3], "pull", "--json"], {encoding:"utf8"}));
 assert.equal(other.new_replies.length,1);
+assert.equal(other.thread_requests.length,1);
+assert.equal(other.thread_requests[0].title,"Trip map");
 const events=other.conversations[0].timeline;
 assert.deepEqual(events.map(e=>e.branch),["main","feature/compact","feature/compact"]);
 assert.equal(events[2].reply_to,events[1].id);
 console.log("Project isolation verified · Fieldnotes / feature/compact");
 const first = pull();
+assert.equal(first.thread_requests,undefined);
 const history = first.conversations[0].timeline;
 const images = history.filter(e => first.new_replies.includes(e.id));
 assert.equal(images.length, 3); // Two board cells and the single-image editor.

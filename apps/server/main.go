@@ -287,6 +287,10 @@ func (s *service) handle(w http.ResponseWriter, r *http.Request, action *string)
 	if strings.ContainsAny(r.RequestURI, "%?") {
 		return 404
 	}
+	if r.RequestURI == "/v1/threads" {
+		*action = "threads"
+		return s.openings(w, r)
+	}
 	if r.Method == "GET" && r.RequestURI == "/v1/timeline" {
 		*action = "timeline"
 		return s.timeline(w)

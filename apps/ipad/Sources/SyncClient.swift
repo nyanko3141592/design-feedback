@@ -53,7 +53,7 @@ struct SyncClient {
     return c.url
   }
 
-  private static func request(_ url: URL, upload: Upload? = nil) async throws -> Data {
+  private static func request(_ url: URL, upload: (any Encodable)? = nil) async throws -> Data {
     var req = URLRequest(url: url)
     if let upload {
       req.httpMethod = "POST"
@@ -65,6 +65,13 @@ struct SyncClient {
     if http.statusCode == 409 { throw ExchangeError.conflict }
     guard (200...201).contains(http.statusCode) else { throw SyncError(code: http.statusCode) }
     return data
+  }
+
+  static func openings(_ root: URL, add: Opening? = nil) async throws -> [Opening] {
+    do {
+      let data = try await request(root.appending(path: "v1/threads"), upload: add)
+      return add == nil ? try JSONDecoder().decode([Opening].self, from: data) : []
+    } catch let error as SyncError where error.code == 404 && add == nil { return [] }
   }
 
   static func projects(_ root: URL) async throws -> [Post.Project]? {

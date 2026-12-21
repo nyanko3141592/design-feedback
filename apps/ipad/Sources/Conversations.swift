@@ -13,7 +13,14 @@ final class Inbox: ObservableObject {
   let exchange = Exchange()
   private var turns: [Turn] = []
   @Published var projects: [Post.Project] = []
-  @Published var histories: [String: [TimelineItem]] = [:]
+  @Published var threads: [String: [Conversation]] = [:]
+  private var locations: [String: URL] = [:]
+  private var starts: [String: [Opening]] = [:]
+  func create(_ start: Opening) async throws {
+    guard let root = locations[start.project] else { throw ExchangeError.unavailable }
+    _ = try await exchange.openings(root, add: start)
+    await refresh()
+  }
   @Published var roots: [URL] = []
   @Published var server: String =
     UserDefaults.standard.string(forKey: "syncServer") ?? SyncClient.defaultURL
@@ -26,7 +33,9 @@ final class Inbox: ObservableObject {
     UserDefaults.standard.set(server, forKey: "syncServer")
     turns = []
     projects = []
-    histories = [:]
+    threads = [:]
+    starts = [:]
+    locations = [:]
     Task { await refresh() }
   }
   @Published var notice: String?
@@ -107,9 +116,21 @@ final class Inbox: ObservableObject {
         }
       }
       if !current.isEmpty && endpoints.isEmpty && catalog.isEmpty { continue }
+      var paths: [String: URL] = [:]
+      var requests = starts
       for (root, project) in endpoints {
+        if let project { paths[project.id] = root }
         do {
           let result = try await exchange.scan(root)
+          let ids = Set(result.turns.map { $0.post.project.id }).union(
+            [project?.id].compactMap { $0 })
+          do {
+            let entries = try await exchange.openings(root)
+            for id in ids {
+              paths[id] = root
+              requests[id] = entries.filter { $0.project == id && $0.valid }
+            }
+          } catch { issues.append("新しい話題を更新できません。") }
           if result.skipped > 0 { issues.append("読み込み待ちの投稿・返信が \(result.skipped) 件あります。") }
           for turn in result.turns {
             guard project == nil || project?.id == turn.post.project.id else {
@@ -136,7 +157,7 @@ final class Inbox: ObservableObject {
         continue
       }
       turns = next.sorted { $0.post.created > $1.post.created }
-      histories = Dictionary(grouping: turns, by: { $0.post.project.id }).mapValues(
+      let histories = Dictionary(grouping: turns, by: { $0.post.project.id }).mapValues(
         TimelineItem.history)
       if catalog.isEmpty {
         var ids = Set<String>()
@@ -144,6 +165,15 @@ final class Inbox: ObservableObject {
           ids.insert($0.post.project.id).inserted ? $0.post.project : nil
         }
       }
+      locations = paths
+      starts = requests
+      threads = Dictionary(
+        uniqueKeysWithValues: catalog.map {
+          (
+            $0.id,
+            Conversation.grouped($0, items: histories[$0.id] ?? [], starts: requests[$0.id] ?? [])
+          )
+        })
       projects = catalog
       notice = issues.isEmpty ? nil : issues.joined(separator: "\n")
     } while pending
@@ -154,8 +184,6 @@ struct Conversations: View {
   @StateObject private var inbox = Inbox()
   @StateObject private var boards = BoardShelf()
   @State private var showBoard = true
-  @State private var path: [String] = []
-  @State private var opened = false
   @Environment(\.scenePhase) private var phase
   @State private var editor: Picture?
   @State private var sent: String?
@@ -170,10 +198,10 @@ struct Conversations: View {
     settings = true
   }
   @ViewBuilder
-  private func projectDetail(_ id: String) -> some View {
-    let items = inbox.histories[id] ?? []
+  private func threadDetail(_ thread: Conversation) -> some View {
+    let items = thread.items
     if let current = items.last?.turn {
-      let boardKey = current.root.absoluteString + "/" + current.post.project.id
+      let boardKey = current.root.absoluteString + "/" + current.post.thread
       VStack(spacing: 0) {
         Picker("表示", selection: $showBoard) {
           Text("ボード").tag(true)
@@ -235,74 +263,131 @@ struct Conversations: View {
         }
       }
       .id(boardKey)
-      .onChange(of: current.post.project.id, initial: true) { _, id in
+      .onChange(of: current.post.thread, initial: true) { _, id in
         showBoard = true
         sent = nil
         returnTo = nil
       }
       .background(Color(uiColor: .systemGroupedBackground))
-      .navigationTitle(current.post.project.name)
+      .navigationTitle(thread.title)
       .navigationBarTitleDisplayMode(.inline)
     } else {
       ContentUnavailableView(
-        "まだ投稿がありません", systemImage: "photo.on.rectangle",
-        description: Text(inbox.notice ?? "画像を投稿するとボードに表示されます。")
+        "会話を作成しました", systemImage: "bubble.left.and.bubble.right",
+        description: Text(inbox.notice ?? "エージェントがこの話題に投稿すると、ここにボードが開きます。")
       )
-      .navigationTitle(inbox.projects.first { $0.id == id }?.name ?? "")
+      .navigationTitle(thread.title)
       .navigationBarTitleDisplayMode(.inline)
     }
   }
 
-  var body: some View {
-    NavigationStack(path: $path) {
+  @State private var selected: String?
+  @State private var sidebar = true
+  @State private var composing: Post.Project?
+  @State private var read: [String: [String]] =
+    UserDefaults.standard.dictionary(forKey: "readReplies") as? [String: [String]] ?? [:]
+  private var active: Conversation? {
+    guard let selected else { return nil }
+    return inbox.threads.values.joined().first {
+      $0.id == selected
+        || ($0.opening != nil && $0.project.id + "/" + $0.opening!.target == selected)
+    }
+  }
+  private func select(_ row: Conversation) {
+    selected = row.id
+    showBoard = true
+    sent = nil
+    returnTo = nil
+    markRead(row)
+  }
+  private func markRead(_ row: Conversation) {
+    read[row.id] = row.replyIDs
+    UserDefaults.standard.set(read, forKey: "readReplies")
+  }
+  private func list(compact: Bool) -> some View {
+    let currentID = active?.id
+    return
       ScrollView {
-        LazyVStack(spacing: 18) {
+        LazyVStack(alignment: .leading, spacing: 4) {
+          HStack {
+            Text("会話").font(.largeTitle.bold())
+            Spacer()
+            Button("再読み込み", systemImage: "arrow.clockwise") { Task { await inbox.refresh() } }
+              .disabled(inbox.scanning)
+            Button("接続設定", systemImage: "gearshape") { editConnection() }
+          }.labelStyle(.iconOnly).buttonStyle(.borderless).padding(.horizontal, 12)
           if let notice = inbox.notice {
-            Label(notice, systemImage: "wifi.exclamationmark").foregroundStyle(.orange)
+            Label(notice, systemImage: "wifi.exclamationmark").foregroundStyle(.orange).padding()
           }
           ForEach(inbox.projects) { project in
-            NavigationLink(value: project.id) {
-              ProjectTile(
-                project: project, items: inbox.histories[project.id] ?? [], exchange: inbox.exchange
-              )
-            }.buttonStyle(.plain).accessibilityIdentifier("project-" + project.name)
-          }
-        }.padding(24).frame(maxWidth: 900).frame(maxWidth: .infinity)
-      }
-      .background(Color(uiColor: .systemGroupedBackground))
-      .overlay {
-        if inbox.projects.isEmpty {
-          if inbox.scanning {
-            ProgressView()
-          } else {
-            ContentUnavailableView {
-              Label("プロジェクトがありません", systemImage: "folder")
-            } description: {
-              Text("Mac の接続先と登録したプロジェクトを確認してください。")
-            } actions: {
-              Button("接続設定") { editConnection() }.buttonStyle(.borderedProminent)
+            HStack {
+              Label(project.name, systemImage: "folder").font(.subheadline.bold()).foregroundStyle(
+                .secondary)
+              Spacer()
+              Button {
+                composing = project
+              } label: {
+                Image(systemName: "square.and.pencil").frame(width: 38, height: 42)
+              }
+              .accessibilityLabel(project.name + " に新しい会話").accessibilityIdentifier(
+                "new-" + project.name)
+            }.padding(.leading, 12).padding(.top, 16)
+            ForEach(inbox.threads[project.id] ?? []) { row in
+              Button {
+                select(row)
+                if compact { sidebar = false }
+              } label: {
+                ThreadRow(
+                  thread: row, selected: currentID == row.id,
+                  unread: !Set(row.replyIDs).isSubset(of: read[row.id] ?? []))
+              }.buttonStyle(.plain).accessibilityIdentifier(
+                "thread-" + project.name + "-" + row.branch + "-"
+                  + String(row.id.split(separator: "/").last!.dropLast(row.items.isEmpty ? 0 : 13)))
             }
           }
+          if inbox.projects.isEmpty && inbox.scanning { ProgressView().padding() }
+        }.padding(12)
+      }.refreshable { await inbox.refresh() }.background(
+        Color(uiColor: .secondarySystemGroupedBackground))
+  }
+  var body: some View {
+    GeometryReader { size in
+      let compact = size.size.width < 710
+      HStack(spacing: 0) {
+        if sidebar {
+          list(compact: compact).frame(
+            width: compact ? size.size.width : min(350, size.size.width * 0.38))
+          Divider()
         }
-      }
-      .navigationTitle("プロジェクト")
-      .refreshable { await inbox.refresh() }
-      .toolbar {
-        ToolbarItemGroup(placement: .topBarTrailing) {
-          Button("再読み込み", systemImage: "arrow.clockwise") { Task { await inbox.refresh() } }
-            .disabled(inbox.scanning)
-          Button("接続設定", systemImage: "gearshape") { editConnection() }
+        if !compact || !sidebar {
+          NavigationStack {
+            Group {
+              if let active {
+                threadDetail(active)
+                  .onChange(of: active.id, initial: true) { _, id in selected = id }
+                  .onChange(of: active.replyIDs) { _, _ in markRead(active) }
+              } else {
+                ContentUnavailableView(
+                  inbox.projects.isEmpty ? "接続先を確認してください" : "会話を選んでください",
+                  systemImage: "rectangle.on.rectangle.angled",
+                  description: Text("サイドバーから会話を開くと、画像にそのまま書き込めます。"))
+              }
+            }.toolbar {
+              ToolbarItem(placement: .topBarLeading) {
+                Button("サイドバー", systemImage: "sidebar.left") { sidebar.toggle() }
+                  .accessibilityIdentifier("sidebar-toggle")
+              }
+            }
+          }.frame(maxWidth: .infinity)
         }
-      }
-      .onChange(of: inbox.projects.map(\.id)) { _, ids in
-        if let id = path.first, !ids.contains(id) { path = [] }
-        if !opened, !ids.isEmpty {
-          opened = true
-          if ids.count == 1 { path = ids }
-        }
-      }
-      .navigationDestination(for: String.self) { projectID in
-        projectDetail(projectID)
+      }.onChange(of: selected) { _, id in if compact && id != nil { sidebar = false } }
+        .onChange(of: compact) { _, small in if small && selected != nil { sidebar = false } }
+    }
+    .sheet(item: $composing) { project in
+      StartThread(project: project) { start in
+        try await inbox.create(start)
+        selected = start.project + "/" + start.target
+        showBoard = true
       }
     }
     .tint(.indigo)
@@ -391,7 +476,8 @@ struct TurnCard: View {
       }
       Label(turn.post.projectLabel, systemImage: "arrow.triangle.branch")
         .font(.subheadline.weight(.medium)).foregroundStyle(.indigo).textSelection(.enabled)
-      Text(turn.post.message).font(.title3)
+      Text(turn.post.message).font(.title3).accessibilityIdentifier(
+        "post-message-" + (turn.post.branch ?? ""))
       if !turn.post.images.isEmpty {
         ScrollView(.horizontal, showsIndicators: false) {
           LazyHStack(alignment: .top, spacing: 16) {

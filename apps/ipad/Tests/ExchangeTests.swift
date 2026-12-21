@@ -6,6 +6,31 @@ import XCTest
 @testable import DesignFeedback
 
 final class ExchangeTests: XCTestCase {
+  func testThreadHandoffAndIsolation() {
+    let project = Post.Project(id: "one", name: "Demo")
+    let topic = Opening(
+      project: "one", target: "ipad-" + String(repeating: "a", count: 32), title: "Trip map",
+      created: "2026-01-01T00:00:00Z")
+    let pending = Conversation.grouped(project, items: [], starts: [topic])
+    XCTAssertEqual(pending.map(\.title), ["Trip map"])
+    func turn(_ id: String, _ key: String, _ branch: String) -> Turn {
+      let p = Post(
+        schema: 1, author: nil, project: .init(id: id, name: "Demo"), branch: branch, session: key,
+        round: "r001", token: "token", title: "default", message: "Hello", created: topic.created,
+        images: [])
+      return Turn(root: .temporaryDirectory, post: p, seen: false, messages: [], replyVersion: "")
+    }
+    let key = topic.target + "-0123456789ab"
+    let events = TimelineItem.history([
+      turn("one", key, "main"), turn("one", "default-001122334455", "test"),
+      turn("two", key, "main"),
+    ])
+    let rows = Conversation.grouped(project, items: events, starts: [topic])
+    XCTAssertEqual(rows.count, 2)
+    XCTAssertEqual(rows.first { $0.title == topic.title }?.id, "one/" + key)
+    XCTAssertTrue(rows.allSatisfy { $0.items.count == 1 && $0.project.id == "one" })
+  }
+
   @MainActor
   func testLargePreviewIsDownsampled() throws {
     let format = UIGraphicsImageRendererFormat()

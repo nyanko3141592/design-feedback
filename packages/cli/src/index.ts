@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { openings } from "./threads.js";
 import { sharing } from "./sharing.js";
 import { Command, Option } from "commander";
 import { setTimeout as delay } from "node:timers/promises";
@@ -22,7 +23,7 @@ const app = new Command()
   .helpOption("-h, --help", "使い方を表示")
   .helpCommand("help [command]", "コマンドの使い方を表示")
   .name("design-feedback")
-  .version("0.4.0")
+  .version("0.5.0")
   .description(
     "会話に入り込んで、画像でフィードバックする。投稿後も作業を続けられます。",
   )
@@ -179,7 +180,11 @@ function describe(
   };
 }
 type Report = ReturnType<typeof describe>;
-function report(all: Report[], limit?: number) {
+function report(
+  all: Report[],
+  limit?: number,
+  requests: ReturnType<typeof openings> = [],
+) {
   const required = new Set(
     all.flatMap((o) =>
       o.rounds
@@ -230,6 +235,7 @@ function report(all: Report[], limit?: number) {
   print(
     {
       conversations,
+      ...(requests.length ? { thread_requests: requests } : {}),
       new_replies: fresh,
       issues,
       omitted_turns,
@@ -241,15 +247,29 @@ function report(all: Report[], limit?: number) {
           }
         : {}),
     },
-    visible.length
-      ? [
-          project!.project +
-            " · 新着返信 " +
-            fresh.length +
-            (omitted_turns ? " · 省略した投稿 " + omitted_turns : ""),
-          ...visible,
-        ].join("\n\n")
-      : "まだ発言がありません。",
+    [
+      ...requests.map(
+        (o) =>
+          "新しい会話「" +
+          o.title +
+          "」 · design-feedback push -s " +
+          o.target +
+          ' -m "…"',
+      ),
+      visible.length
+        ? [
+            project!.project +
+              " · 新着返信 " +
+              fresh.length +
+              (omitted_turns ? " · 省略した投稿 " + omitted_turns : ""),
+            ...visible,
+          ].join("\n\n")
+        : requests.length
+          ? ""
+          : "まだ発言がありません。",
+    ]
+      .filter(Boolean)
+      .join("\n"),
   );
 }
 for (const [name, description] of [
@@ -305,11 +325,16 @@ for (const [name, description] of [
       !opts.trustMarker
     ) {
       const all: Report[] = [];
-      for (const s of sessions(root())) {
+      const published = sessions(root());
+      for (const s of published) {
         const rounds = await pullRounds(s);
         all.push(describe(rounds, s));
       }
-      report(all, limit);
+      report(
+        all,
+        limit,
+        openings(root(), new Set(published.map((s) => s.target))),
+      );
       return;
     }
     const s = context();

@@ -170,6 +170,37 @@ actor Exchange {
     return post
   }
 
+  func openings(_ root: URL, add: Opening? = nil) async throws -> [Opening] {
+    if let add, !add.valid { throw ExchangeError.invalid }
+    if !root.isFileURL { return try await SyncClient.openings(root, add: add) }
+    return try access(root) {
+      let dir = root.appending(path: ".threads")
+      if !fm.fileExists(atPath: dir.path) {
+        guard add != nil else { return [] }
+        try fm.createDirectory(at: dir, withIntermediateDirectories: false)
+      }
+      guard folder(dir) else { throw ExchangeError.invalid }
+      if let add {
+        let file = dir.appending(component: add.target + ".json")
+        if fm.fileExists(atPath: file.path) {
+          let old = try JSONDecoder().decode(Opening.self, from: read(file))
+          guard old.project == add.project && old.title == add.title && old.target == add.target
+          else { throw ExchangeError.conflict }
+        } else {
+          try write(JSONEncoder().encode(add), file)
+        }
+        return []
+      }
+      return try children(dir).compactMap { url in
+        guard url.pathExtension == "json",
+          let o = try? JSONDecoder().decode(Opening.self, from: read(url)), o.valid,
+          url.lastPathComponent == o.target + ".json"
+        else { return nil }
+        return o
+      }
+    }
+  }
+
   func scan(_ root: URL) async throws -> (turns: [Turn], skipped: Int) {
     if !root.isFileURL { return try await SyncClient.scan(root) }
     return try access(root) {

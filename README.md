@@ -59,9 +59,9 @@ The [sync API](apps/server/README.md) runs at user login. Serve exposes it insid
 
 ### Multiple projects
 
-[See the six iPad screenshots](docs/ux/v0.4.0/README.md) from project selection through a handwritten reply.
+[See the eight iPad screenshots](docs/ux/v0.5.0/README.md) covering the sidebar, boards, replies and thread creation.
 
-Pass a [local project registry](docs/SETUP.md) to `scripts/install-server.sh` to expose selected projects through the same URL. Select a project on iPad to open its board or timeline. New posts include the current Git branch, also returned by `pull --json`. The first registration stays available to older clients. Only register projects that all authorized clients may access.
+Pass a [local project registry](docs/SETUP.md) to `scripts/install-server.sh` to expose selected projects through the same URL. Select a conversation directly under its project heading. Each session has its own board and timeline. Use the compose button beside a heading to start a topic. Run `pull --json` in that project and use the returned `thread_requests[].target` as `push -s <target>` on the intended branch. Pending topics appear until the first post. New posts include the current Git branch, also returned by `pull --json`. The first registration stays available to older clients. Only register projects that all authorized clients may access.
 
 ### Optional folder connections
 
