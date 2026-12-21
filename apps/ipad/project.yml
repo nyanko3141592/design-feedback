@@ -8,14 +8,14 @@ settings:
     TARGETED_DEVICE_FAMILY: "2"
     GENERATE_INFOPLIST_FILE: YES
     MARKETING_VERSION: "0.5.0"
-    CURRENT_PROJECT_VERSION: 12
+    CURRENT_PROJECT_VERSION: 13
 targets:
   DesignFeedback:
     type: application
     platform: iOS
     sources:
       - Sources
-      - path: ../../assets/icons/pattern-12/DesignFeedback.icon
+      - path: ../../assets/icons/pattern-12a/DesignFeedback.icon
         buildPhase: resources
     info:
       path: Generated/Info.plist

@@ -1,10 +1,24 @@
 # Design Feedback の iPad アイコン
 
+## 正式採用　12 レイアウトとコメント
+
+2026-12-21 に **12** を正式採用。原案は [pattern-12](pattern-12/DesignFeedback.icon/) に残し、ビルド13には改良版 [12A](pattern-12a/DesignFeedback.icon/) を組み込んだ。青い背景、ヘッダー、左列、橙色の吹き出しの形を揃え、吹き出しの三点だけを変えている。
+
+![12の原案と改良3案。各列の下に標準・ダークの76、40、24pxを配置](comparison.png)
+
+| 改良案 | 24pxの標準・ダーク表示での見え方 |
+| --- | --- |
+| [12A ひと筆のメモ](pattern-12a/preview.png) | 折り返しと細くなる終筆が残る。レイアウトに手書きで返す動作が最も読み取りやすい。 |
+| [12B 囲み丸](pattern-12b/preview.png) | 囲みの輪郭は明瞭。線の重なりが小さくなり、記号にも見える。 |
+| [12C 二重下線](pattern-12c/preview.png) | 2本の線を見分けやすい。小さくすると通常のメッセージの行にも見える。 |
+
+比較用の各サイズは Icon Composer の iOS 向け出力。24px の見え方は制作者の目視評価。最終的な手書きの伝わり方は本人の確認対象。
+
 ## 第3弾　デザインにコメントを付ける
 
-![12・13・14の標準表示、76・40・24pxとダーク表示](comparison.png)
+![12・13・14の標準表示、76・40・24pxとダーク表示](comparison-12-14.png)
 
-0.5.0 ビルド8 は **12** を仮採用。最終選択後に差し替え可能。以下は Icon Composer から各サイズで書き出した画像を目視した結果。ユーザーによる判読試験は未実施。
+0.5.0 ビルド8〜12で使用した **12** を正式採用。以下は Icon Composer から各サイズで書き出した画像を目視した結果。ユーザーによる判読試験は未実施。
 
 | 案 | 76 px | 40 px | 24 px |
 | --- | --- | --- | --- |
@@ -14,7 +28,7 @@
 
 ## 第2弾の記録
 
-![09〜11と端末の現行06を比較](comparison-09-11.png)
+![09〜11と当時の06を比較](comparison-09-11.png)
 
 ## 12:29 の提案
 
@@ -40,7 +54,7 @@
 
 ## 差し替え
 
-[アプリの XcodeGen 設定](../../apps/ipad/project.yml) の `../../assets/icons/pattern-12/DesignFeedback.icon` の番号だけを変更する。全案のバンドル名が同じなので、参照は1案だけにする。`ASSETCATALOG_COMPILER_APPICON_NAME` は `DesignFeedback` のまま。リポジトリ直下から [署名 Release ビルド](../../docs/SETUP.md) を再実行し、端末へ上書きする。比較画像やプレビューの PNG はアプリに含まれない。
+[アプリの XcodeGen 設定](../../apps/ipad/project.yml) の `../../assets/icons/pattern-12a/DesignFeedback.icon` のフォルダ名だけを変更する。全案のバンドル名が同じなので、参照は1案だけにする。`ASSETCATALOG_COMPILER_APPICON_NAME` は `DesignFeedback` のまま。リポジトリ直下から [署名 Release ビルド](../../docs/SETUP.md) を再実行し、端末へ上書きする。比較画像やプレビューの PNG はアプリに含まれない。
 
 ## 初期案
 
