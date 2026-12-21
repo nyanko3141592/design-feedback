@@ -65,7 +65,7 @@ The [sync API](apps/server/README.md) runs at user login. Serve exposes it insid
 
 ### Multiple projects
 
-[Inspect the map, drawing tools and history](docs/ux/map/README.md) or see the [previous layout](docs/ux/v0.5.0/README.md).
+[Compare the 0.5.1 toolbar and timeline](docs/ux/0.5.1/README.md). [Inspect the map, drawing tools and history](docs/ux/map/README.md) or see the [previous layout](docs/ux/v0.5.0/README.md).
 
 Pass a [local project registry](docs/SETUP.md) to `scripts/install-server.sh` to expose selected projects through the same URL. Select a conversation directly under its project heading. Each session has its own board and timeline. Use the compose button beside a heading to start a topic. Run `pull --json` in that project and use the returned `thread_requests[].target` as `push -s <target>` on the intended branch. Pending topics appear until the first post. New posts include the current Git branch, also returned by `pull --json`. The first registration stays available to older clients. Only register projects that all authorized clients may access.
 
