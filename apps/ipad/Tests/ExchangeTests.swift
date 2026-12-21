@@ -6,6 +6,50 @@ import XCTest
 @testable import DesignFeedback
 
 final class ExchangeTests: XCTestCase {
+  @MainActor func testGridSpacing() {
+    for zoom in [CGFloat(0.01), 0.1, 0.5, 0.74, 0.75, 1, 1.49, 1.5, 3, 5] {
+      let step = BoardGrid.spacing(at: zoom)
+      XCTAssertTrue((24..<48).contains(step))
+      XCTAssertEqual(step, BoardGrid.spacing(at: zoom * 2), accuracy: 0.001)
+    }
+  }
+
+  func testDiagramIsOptionalAndIsolatedByRound() async throws {
+    let (root, dir, _) = try fixture()
+    let meta = dir.appending(path: "round.json")
+    var json = try XCTUnwrap(
+      JSONSerialization.jsonObject(with: Data(contentsOf: meta)) as? [String: Any])
+    let home = try XCTUnwrap((json["images"] as? [[String: Any]])?.first)
+    var detail = home
+    detail["name"] = "2-detail.png"
+    detail["id"] = "detail"
+    json["images"] = [home, detail]
+    try FileManager.default.copyItem(
+      at: dir.appending(path: "1-home.png"), to: dir.appending(path: "2-detail.png"))
+    for (i, ext)
+      in ([["edges": [["from": "home", "to": "detail"]]], "invalid", NSNull()] as [Any])
+      .enumerated()
+    {
+      let round = "r00" + String(i + 1)
+      let folder = root.appending(path: "demo/" + round)
+      if i > 0 { try FileManager.default.copyItem(at: dir, to: folder) }
+      json["round"] = round
+      json["token"] = "test-" + round
+      json["diagram"] = ext
+      try JSONSerialization.data(withJSONObject: json).write(
+        to: folder.appending(path: "round.json"))
+    }
+    let turns = try await Exchange().scan(root).turns
+    let cards = BoardLayout.pictures(TimelineItem.history(turns))
+    XCTAssertEqual(cards.count, 6)
+    let layout = BoardLayout(cards)
+    XCTAssertEqual(layout.links.count, 1)
+    let link = try XCTUnwrap(layout.links.first)
+    let first = try XCTUnwrap(cards.firstIndex { $0.turn.post.round == "r001" })
+    XCTAssertEqual(link.source, layout.slots[first].image)
+    XCTAssertEqual(link.destination, layout.slots[first + 1].image)
+  }
+
   func testThreadHandoffAndIsolation() {
     let project = Post.Project(id: "one", name: "Demo")
     let topic = Opening(
@@ -58,12 +102,70 @@ final class ExchangeTests: XCTestCase {
   }
 
   @MainActor
-  func testBoardBoundariesAndExtendedMargins() {
-    let board = BoardLayout(width: 480, height: 1100)
-    let drawing = PKDrawing(strokes: [line(450, 510, y: 1000)])
-    XCTAssertEqual(board.targets(drawing, count: 3), [0, 1])
-    XCTAssertEqual(board.targets(PKDrawing(strokes: [line(1000, 1100, y: 35)]), count: 3), [2])
-    XCTAssertEqual(board.targets(PKDrawing(), count: 3), [])
+  func testBoardBoundariesAndExtendedMargins() async throws {
+    let (root, _, _) = try fixture()
+    let turn = try await Exchange().scan(root).turns[0]
+    let picture = Picture(turn: turn, screen: turn.post.images[0])
+    let board = BoardLayout([picture, picture, picture])
+    let drawing = PKDrawing(strokes: [line(2250, 2470, y: 2240), line(2780, 2810, y: 1500)])
+    XCTAssertEqual(board.regions(drawing).keys.sorted(), [0, 1, 2])
+    XCTAssertTrue(board.overview(drawing).contains(drawing.bounds))
+    XCTAssertTrue(board.overview(drawing).contains(board.content))
+    XCTAssertTrue(board.regions(PKDrawing()).isEmpty)
+    XCTAssertEqual(board.slots[1].image.minX - board.slots[0].image.maxX, 36)
+    XCTAssertEqual(board.slots.map(\.version), [1, 1, 1])
+  }
+
+  @MainActor
+  func testGridAndGroupReply() async throws {
+    let (root, dir, _) = try fixture()
+    let url = dir.appending(path: "round.json")
+    var post = try XCTUnwrap(
+      JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+    let home = try XCTUnwrap((post["images"] as? [[String: Any]])?.first)
+    var images = [home]
+    for i in 2...4 {
+      let name = "\(i)-item\(i).png"
+      var copy = home
+      copy["id"] = "item\(i)"
+      copy["name"] = name
+      images.append(copy)
+      try FileManager.default.copyItem(
+        at: dir.appending(path: "1-home.png"), to: dir.appending(path: name))
+    }
+    post["images"] = images
+    post["diagram"] = [
+      "edges": [
+        ["from": "home", "to": "item2", "label": "詳細へ"],
+        ["from": "item2", "to": "home"],
+        ["from": "item4", "to": "missing"],
+      ]
+    ]
+    post["groups"] = [
+      ["id": "icons", "layout": "grid", "title": "候補", "members": ["item2", "item3", "item4"]]
+    ]
+    try JSONSerialization.data(withJSONObject: post).write(to: url)
+    let exchange = Exchange()
+    let board = BoardSession()
+    board.update(TimelineItem.history(try await exchange.scan(root).turns))
+    let slots = board.layout.slots
+    XCTAssertEqual(slots.count, 4)
+    XCTAssertEqual(board.layout.links.count, 2)
+    XCTAssertEqual(board.layout.links.first?.label, "詳細へ")
+    XCTAssertNotEqual(board.layout.links.first?.lane, board.layout.links.last?.lane)
+    XCTAssertTrue(board.layout.overview(PKDrawing()).contains(board.layout.links[1].bounds))
+    XCTAssertLessThan(slots[1].image.height, slots[0].image.height)
+    XCTAssertGreaterThan(slots[3].image.minY, slots[1].image.maxY)
+    board.groupTarget = try XCTUnwrap(slots[1].group)
+    board.canvas.drawing = PKDrawing(strokes: [line(2400, 2600, y: 2050)])
+    board.canvasViewDrawingDidChange(board.canvas)
+    await board.send(exchange)
+    XCTAssertNil(board.failure)
+    let result = try await exchange.scan(root)
+    XCTAssertEqual(result.turns[0].messages.count, 1)
+    let message = try XCTUnwrap(result.turns[0].messages.first)
+    XCTAssertNotNil(message.files["ink.png"])
+    XCTAssertNotNil(message.files["note.txt"])
   }
 
   @MainActor
@@ -81,7 +183,9 @@ final class ExchangeTests: XCTestCase {
     let items = TimelineItem.history(try await exchange.scan(root).turns)
     board.update(items)
     XCTAssertEqual(board.cards.count, 2)
-    board.canvas.drawing = PKDrawing(strokes: [line(100, 200, y: 660), line(620, 710, y: 650)])
+    board.canvas.drawing = PKDrawing(strokes: [
+      line(2100, 2200, y: 2680), line(2400, 2500, y: 2680),
+    ])
     board.canvasViewDrawingDidChange(board.canvas)
     board.update([items[1]])
     XCTAssertEqual(board.cards.count, 2)
@@ -93,7 +197,7 @@ final class ExchangeTests: XCTestCase {
     try original.write(to: missing)
     await board.send(exchange)
     let result = try await exchange.scan(root)
-    XCTAssertEqual(result.turns.map { $0.messages.count }, [1, 1])
+    XCTAssertEqual(result.turns.map { $0.messages.count }.sorted(), [1, 2])
     XCTAssertTrue(board.canvas.drawing.strokes.isEmpty)
     XCTAssertEqual(board.cards.count, 1)
   }
@@ -119,6 +223,36 @@ final class ExchangeTests: XCTestCase {
     try Data(json.utf8).write(to: dir.appending(path: "round.json"))
     try image.write(to: dir.appending(path: "1-home.png"))
     return (root, dir, image)
+  }
+
+  @MainActor
+  func testSparseAssetsAndUnknownMetadata() async throws {
+    let (root, dir, original) = try fixture()
+    try original.write(to: dir.appending(path: "icon.png"))
+    let file = dir.appending(path: "round.json")
+    let raw = Data(#"{"images":[{"id":"circle","name":"icon.png"}]}"#.utf8)
+    try raw.write(to: file)
+    let exchange = Exchange()
+    let scan = try await exchange.scan(root)
+    let turn = try XCTUnwrap(scan.turns.first)
+    let image = try XCTUnwrap(turn.post.images.first)
+    XCTAssertEqual(image.width, 300)
+    XCTAssertEqual(image.caption, "circle")
+    XCTAssertEqual(turn.post.round, "r001")
+    let input = try await exchange.open(Picture(turn: turn, screen: image))
+    XCTAssertEqual(input.original, original)
+    let more = Data(
+      #"{"future":true,"author":[],"images":[{"id":"i","name":"icon.png","label":"案","version":6}],"groups":[false,{"members":["i","unknown"]}]}"#
+        .utf8)
+    try more.write(to: file)
+    let updated = try await exchange.scan(root)
+    let post = try XCTUnwrap(updated.turns.first?.post)
+    XCTAssertEqual(post.images.first?.caption, "案")
+    XCTAssertEqual(post.groups?.first?.members, ["i"])
+    XCTAssertEqual(post.speaker, "エージェント")
+    XCTAssertEqual(
+      BoardLayout(BoardLayout.pictures(TimelineItem.history(updated.turns))).slots.first?.version, 6
+    )
   }
 
   @MainActor

@@ -6,8 +6,10 @@ import UIKit
 struct Post: Decodable {
   struct Project: Decodable, Identifiable { let id, name: String }
   struct Screen: Decodable, Identifiable {
-    let id, name, caption, change, hash: String
-    let width, height: Int
+    let id, name, caption, change: String
+    var hash: String
+    var width, height: Int
+    var version: Int? = nil
     var stem: String { String(name.dropLast(4)) }
   }
   let schema: Int
@@ -19,8 +21,15 @@ struct Post: Decodable {
     guard let branch, !branch.isEmpty else { return project.name }
     return project.name + " / " + branch
   }
-  let session, round, token, title, message, created: String
-  let images: [Screen]
+  var session, round, token: String
+  let title, message, created: String
+  var images: [Screen]
+  struct CandidateSet: Decodable {
+    let id, title, layout: String
+    let members: [String]
+  }
+  var groups: [CandidateSet]? = nil
+  var diagram: PostDiagram? = nil
   var thread: String { project.id + "/" + session }
   var key: String { thread + "/" + round }
 }
@@ -48,7 +57,10 @@ struct TimelineItem: Identifiable {
   let turn: Turn
   let message: Message?
   var preview: String {
-    guard let message else { return turn.post.speaker + " · " + turn.post.message }
+    guard let message else {
+      return turn.post.speaker + " · "
+        + (turn.post.message.isEmpty ? (turn.post.images.first?.caption ?? "") : turn.post.message)
+    }
     let kind =
       message.files["ink.png"] != nil ? "画像" : message.files["note.txt"] != nil ? "メモ" : "音声"
     let caption = turn.post.images.first { $0.id == message.screen }?.caption ?? message.screen
@@ -154,17 +166,41 @@ actor Exchange {
     guard folder(directory), folder(directory.deletingLastPathComponent()) else {
       throw ExchangeError.invalid
     }
-    let post = try JSONDecoder().decode(
-      Post.self, from: read(directory.appending(path: "round.json")))
+    let raw = try read(directory.appending(path: "round.json"))
+    var post = try JSONDecoder().decode(Post.self, from: raw)
+    let session = directory.deletingLastPathComponent()
+    if post.round.isEmpty { post.round = directory.lastPathComponent }
+    if post.session.isEmpty { post.session = session.lastPathComponent }
+    if post.project.id.isEmpty {
+      let root = session.deletingLastPathComponent()
+      post.project = .init(id: digest(Data(root.absoluteString.utf8)), name: root.lastPathComponent)
+    }
+    if post.token.isEmpty { post.token = digest(raw) }
+    for i in post.images.indices {
+      var image = post.images[i]
+      guard image.width == 0 || image.height == 0 || image.hash.isEmpty else { continue }
+      let bytes = try read(directory.appending(path: image.name))
+      guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+        CGImageSourceGetType(source) as String? == "public.png",
+        let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+        let w = props[kCGImagePropertyPixelWidth] as? Int,
+        let h = props[kCGImagePropertyPixelHeight] as? Int,
+        image.width == 0 || image.width == w, image.height == 0 || image.height == h
+      else { throw ExchangeError.invalid }
+      let computed = digest(bytes)
+      guard image.hash.isEmpty || image.hash == computed else { throw ExchangeError.conflict }
+      image.width = w
+      image.height = h
+      image.hash = computed
+      post.images[i] = image
+    }
     guard post.schema == 1, post.round == directory.lastPathComponent,
       post.session == directory.deletingLastPathComponent().lastPathComponent,
       post.round.range(of: #"^r[0-9]{3,}$"#, options: .regularExpression) != nil,
       !post.images.isEmpty || !post.message.isEmpty, !post.token.isEmpty, !post.project.id.isEmpty,
       Set(post.images.map(\.id)).count == post.images.count,
       post.images.allSatisfy({ image in
-        image.name.range(
-          of: #"^[1-9][0-9]*[a-z]?-[a-z0-9][a-z0-9_-]*\.png$"#, options: .regularExpression) != nil
-          && image.width > 0 && image.height > 0 && image.width <= 24_000_000 / image.height
+        image.width > 0 && image.height > 0 && image.width <= 24_000_000 / image.height
       })
     else { throw ExchangeError.invalid }
     return post

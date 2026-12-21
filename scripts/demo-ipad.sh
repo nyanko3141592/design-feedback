@@ -7,7 +7,7 @@ root="$tmp/demo"
 node scripts/demo.mjs "$root"
 echo "Demo directory: $tmp"
 studio="$tmp/studio"
-scripts/demo-studio.sh "$studio"
+DF_MAP_EXAMPLE=1 scripts/demo-studio.sh "$studio"
 python3 - "$tmp/projects.json" "$root" "$studio" <<'PYTHON'
 import json,sys
 with open(sys.argv[1],"w") as f:
@@ -71,6 +71,26 @@ import {readFileSync} from "node:fs";
 import {join} from "node:path";
 import {PNG} from "pngjs";
 const root = process.argv[2];
+// Count guide crossings in an empty area above the demo cards, away from the menu.
+function guideCount(name) {
+  const {width, height, data} = PNG.sync.read(readFileSync(join(root, "../shots", name + ".png")));
+  const x0 = Math.floor(width * 0.08), x1 = Math.floor(width * 0.6);
+  let max = 0;
+  for (let y = Math.floor(height * 0.18); y < height * 0.2; y++) {
+    let edges = 0;
+    for (let x = x0; x < x1; x++) {
+      const i = (y * width + x) * 4;
+      if (data[i - 4] - data[i] > 8) edges++;
+    }
+    max = Math.max(max, edges);
+  }
+  return max;
+}
+const guides = guideCount("09-fit");
+assert(guides > 5, "expected visible grid by default");
+assert.equal(guideCount("16-hidden"), 0);
+assert.equal(guideCount("17-visible"), guides);
+console.log("Grid verified · default / hidden / restored", guides, 0, guides);
 const pull = () => JSON.parse(execFileSync(process.execPath,
   ["packages/cli/dist/index.js", "-C", root, "pull", "--json"], {encoding:"utf8"}));
 const other = JSON.parse(execFileSync(process.execPath,
@@ -85,11 +105,37 @@ console.log("Project isolation verified · Fieldnotes / feature/compact");
 const first = pull();
 assert.equal(first.thread_requests,undefined);
 const history = first.conversations[0].timeline;
-const images = history.filter(e => first.new_replies.includes(e.id));
+const replies = history.filter(e => first.new_replies.includes(e.id));
+const maps = replies.filter(e => e.text.includes("マップ全体図"));
+assert.equal(maps.length, 1);
+const images = replies.filter(e => !maps.includes(e));
 assert.equal(images.length, 3); // Two board cells and the single-image editor.
-assert.equal(first.new_replies.length, 3);
+assert.equal(first.new_replies.length, 4);
 const image = e => PNG.sync.read(readFileSync(join(root, ".feedback", e.images[0].path)));
 const originals = history.filter(e => e.role === "agent" && e.images.length);
+function assertPlainMargin(png) {
+  // The synthetic originals and strokes are inset by at least 8 pixels.
+  for (let y = 0; y < png.height; y++) {
+    for (let x = 0; x < 8; x++) {
+      assert.equal(png.data.readUInt32BE((y * png.width + x) * 4), 0xffffffff, "grid in PNG margin");
+    }
+  }
+}
+const overview = image(maps[0]);
+assertPlainMargin(overview);
+assert.equal(overview.width,720);
+assert.equal(overview.height,1080);
+for (const side of [0,1]) {
+  let ink=0, blue=0;
+  for(let y=0;y<overview.height;y++) for(let x=side*360;x<(side+1)*360;x++){
+    const k=(y*720+x)*4;
+    const [r,g,b]=overview.data.subarray(k,k+3);
+    if(r>185 && g<125 && b<135) ink++;
+    if(r<120 && g<135 && b>155) blue++;
+  }
+  assert(ink>10 && blue>100, "map must contain both cards and both notes");
+}
+console.log("Map verified · two originals and both strokes");
 const margins = [];
 let edited = 0;
 for (const event of images) {
@@ -110,6 +156,7 @@ for (const event of images) {
     if(y>after.height*0.50 && r<120 && b>155 && g<135){blue++;blueX+=x;}
   }
   if(red>50){
+    assertPlainMargin(after);
     assert(blue>500);
     // The first card's line starts on the left, the second on the right.
     assert.equal(redX/red<after.width/2,n===0);

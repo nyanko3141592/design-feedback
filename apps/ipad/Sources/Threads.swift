@@ -48,16 +48,20 @@ struct Conversation: Identifiable {
 }
 
 struct ThreadRow: View {
+  @Environment(\.dynamicTypeSize) private var typeSize
+  @Environment(\.colorScheme) private var scheme
   let thread: Conversation
   let selected, unread: Bool
   var body: some View {
     VStack(alignment: .leading, spacing: 7) {
-      HStack {
-        Text(thread.title).font(.headline).lineLimit(2)
+      HStack(alignment: .firstTextBaseline) {
+        Text(thread.title).font(.headline).lineLimit(typeSize.isAccessibilitySize ? nil : 2)
         Spacer(minLength: 2)
         if unread {
           Text("新着").font(.caption2.bold()).padding(.horizontal, 7).padding(.vertical, 3)
-            .foregroundStyle(.white).background(.indigo, in: Capsule())
+            .foregroundStyle(.white).background(
+              Color(red: 0.31, green: 0.25, blue: 0.84), in: Capsule()
+            ).fixedSize()
         }
       }
       Label(
@@ -65,11 +69,19 @@ struct ThreadRow: View {
           + (thread.branch.isEmpty ? (thread.items.isEmpty ? "未指定" : "ブランチなし") : thread.branch),
         systemImage: "arrow.triangle.branch"
       )
-      .font(.caption.weight(.medium)).foregroundStyle(.indigo).lineLimit(2)
+      .font(.caption.weight(.medium))
+      .foregroundStyle(
+        scheme == .dark
+          ? Color(red: 0.72, green: 0.75, blue: 1) : Color(red: 0.27, green: 0.22, blue: 0.73)
+      )
+      .lineLimit(typeSize.isAccessibilitySize ? nil : 2).fixedSize(
+        horizontal: false, vertical: true)
       Text(thread.preview).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
-    }.multilineTextAlignment(.leading).padding(13).frame(maxWidth: .infinity, alignment: .leading)
-      .background(selected ? Color.indigo.opacity(0.13) : Color.clear, in: .rect(cornerRadius: 14))
-      .contentShape(Rectangle())
+    }.multilineTextAlignment(.leading).padding(12).frame(
+      maxWidth: .infinity, minHeight: 44, alignment: .leading
+    )
+    .background(selected ? Color.indigo.opacity(0.13) : Color.clear, in: .rect(cornerRadius: 14))
+    .contentShape(Rectangle())
   }
 }
 

@@ -183,7 +183,10 @@ final class Inbox: ObservableObject {
 struct Conversations: View {
   @StateObject private var inbox = Inbox()
   @StateObject private var boards = BoardShelf()
-  @State private var showBoard = true
+  @State private var timelineOpen = false
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.dynamicTypeSize) private var typeSize
+  @Environment(\.colorScheme) private var appearance
   @Environment(\.scenePhase) private var phase
   @State private var editor: Picture?
   @State private var sent: String?
@@ -202,69 +205,33 @@ struct Conversations: View {
     let items = thread.items
     if let current = items.last?.turn {
       let boardKey = current.root.absoluteString + "/" + current.post.thread
-      VStack(spacing: 0) {
-        Picker("表示", selection: $showBoard) {
-          Text("ボード").tag(true)
-          Text("会話").tag(false)
-        }.pickerStyle(.segmented).frame(maxWidth: 280).padding(.vertical, 8)
-        if showBoard {
-          BoardView(
-            session: boards.session(for: boardKey), items: items, exchange: inbox.exchange
-          ) {
-            await inbox.refresh()
+      BoardView(
+        session: boards.session(for: boardKey), items: items, exchange: inbox.exchange,
+        sidebar: $sidebar, timelineOpen: $timelineOpen
+      ) { await inbox.refresh() }
+      .toolbar(.hidden, for: .navigationBar)
+      .overlay(alignment: .trailing) {
+        GeometryReader { area in
+          if timelineOpen {
+            timeline(items)
+              .frame(
+                width: min(
+                  typeSize.isAccessibilitySize ? 480 : 368, max(260, area.size.width * 0.56),
+                  area.size.width - 26)
+              )
+              .frame(maxHeight: .infinity)
+              .background(Color(uiColor: .systemGroupedBackground))
+              .overlay(alignment: .leading) { Divider() }
+              .shadow(color: .black.opacity(0.09), radius: 8, x: -3)
+              .frame(maxWidth: .infinity, alignment: .trailing)
+              .transition(reduceMotion ? .opacity : .move(edge: .trailing))
           }
-        } else {
-          ScrollViewReader { proxy in
-            ScrollView {
-              LazyVStack(alignment: .leading, spacing: 32) {
-                ForEach(items) { event in
-                  if let message = event.message {
-                    ReplyCard(
-                      turn: event.turn, message: message, exchange: inbox.exchange,
-                      showPost: {
-                        returnTo = event.id
-                        proxy.scrollTo(event.postID, anchor: .top)
-                      }
-                    ) {
-                      editor = $0
-                    }
-                  } else {
-                    TurnCard(turn: event.turn, exchange: inbox.exchange) { editor = $0 }
-                  }
-                }
-              }.padding(28)
-            }
-            .defaultScrollAnchor(items.count == 1 ? .top : .bottom)
-            .toolbar {
-              ToolbarItemGroup(placement: .topBarTrailing) {
-                if let returnTo, items.contains(where: { $0.id == returnTo }) {
-                  Button("返信に戻る", systemImage: "arrow.uturn.forward") {
-                    proxy.scrollTo(returnTo, anchor: .bottom)
-                    self.returnTo = nil
-                  }.accessibilityIdentifier("back-to-reply")
-                }
-                if let last = items.last, items.count > 1 {
-                  Button("最新へ", systemImage: "arrow.down.to.line") {
-                    proxy.scrollTo(last.id, anchor: .bottom)
-                    returnTo = nil
-                  }.accessibilityIdentifier("latest-message")
-                }
-              }
-            }
-            .onChange(of: items.map(\.id)) { _, ids in
-              if let sent, ids.contains(sent) {
-                withAnimation { proxy.scrollTo(sent, anchor: .bottom) }
-                returnTo = nil
-                self.sent = nil
-              }
-            }
-          }
-          .refreshable { await inbox.refresh() }
-        }
+        }.padding(.top, 54).clipped()
       }
+      .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: timelineOpen)
       .id(boardKey)
       .onChange(of: current.post.thread, initial: true) { _, id in
-        showBoard = true
+        timelineOpen = false
         sent = nil
         returnTo = nil
       }
@@ -281,13 +248,82 @@ struct Conversations: View {
     }
   }
 
+  private func timeline(_ items: [TimelineItem]) -> some View {
+    ScrollViewReader { proxy in
+      VStack(spacing: 0) {
+        HStack(spacing: 0) {
+          Text("会話").font(.headline)
+          Spacer(minLength: 0)
+          if let returnTo, items.contains(where: { $0.id == returnTo }) {
+            Button("返信に戻る", systemImage: "arrow.uturn.forward") {
+              proxy.scrollTo(returnTo, anchor: .bottom)
+              self.returnTo = nil
+            }.accessibilityIdentifier("back-to-reply")
+          }
+          if let last = items.last, items.count > 1 {
+            Button("最新へ", systemImage: "arrow.down.to.line") {
+              proxy.scrollTo(last.id, anchor: .bottom)
+              returnTo = nil
+            }.accessibilityIdentifier("latest-message")
+          }
+
+          Button("閉じる", systemImage: "xmark") { timelineOpen = false }
+            .accessibilityIdentifier("timeline-close")
+        }.labelStyle(.iconOnly).buttonStyle(MapButtonStyle()).padding(.leading, 16).padding(
+          .trailing, 4
+        )
+        .contentShape(Rectangle())
+        .gesture(DragGesture().onEnded { if $0.translation.width > 40 { timelineOpen = false } })
+        Divider()
+        ScrollView {
+          LazyVStack(alignment: .leading, spacing: 24) {
+            ForEach(items) { event in
+              if let message = event.message {
+                ReplyCard(
+                  turn: event.turn, message: message, exchange: inbox.exchange,
+                  showPost: {
+                    returnTo = event.id
+                    proxy.scrollTo(event.postID, anchor: .top)
+                  }
+                ) {
+                  editor = $0
+                }
+              } else {
+                TurnCard(turn: event.turn, exchange: inbox.exchange) { editor = $0 }
+              }
+            }
+          }.padding(16)
+        }
+        .defaultScrollAnchor(items.count == 1 ? .top : .bottom)
+
+        .refreshable { await inbox.refresh() }
+        .onChange(of: items.map(\.id)) { _, ids in
+          if let sent, ids.contains(sent) {
+            withAnimation { proxy.scrollTo(sent, anchor: .bottom) }
+            returnTo = nil
+            self.sent = nil
+          }
+        }
+
+      }
+      .overlay(alignment: .leading) {
+        Color.clear.frame(width: 14).contentShape(Rectangle())
+          .gesture(DragGesture().onEnded { if $0.translation.width > 40 { timelineOpen = false } })
+      }
+    }
+  }
+
   @State private var selected: String?
   @State private var sidebar = true
   @State private var composing: Post.Project?
   @State private var read: [String: [String]] =
     UserDefaults.standard.dictionary(forKey: "readReplies") as? [String: [String]] ?? [:]
   private var active: Conversation? {
-    guard let selected else { return nil }
+    guard let selected else {
+      return inbox.threads.values.joined().filter { !$0.items.isEmpty }.max {
+        $0.created < $1.created
+      }
+    }
     return inbox.threads.values.joined().first {
       $0.id == selected
         || ($0.opening != nil && $0.project.id + "/" + $0.opening!.target == selected)
@@ -295,7 +331,7 @@ struct Conversations: View {
   }
   private func select(_ row: Conversation) {
     selected = row.id
-    showBoard = true
+    timelineOpen = false
     sent = nil
     returnTo = nil
     markRead(row)
@@ -304,7 +340,7 @@ struct Conversations: View {
     read[row.id] = row.replyIDs
     UserDefaults.standard.set(read, forKey: "readReplies")
   }
-  private func list(compact: Bool) -> some View {
+  private func list() -> some View {
     let currentID = active?.id
     return
       ScrollView {
@@ -312,10 +348,14 @@ struct Conversations: View {
           HStack {
             Text("会話").font(.largeTitle.bold())
             Spacer()
-            Button("再読み込み", systemImage: "arrow.clockwise") { Task { await inbox.refresh() } }
-              .disabled(inbox.scanning)
-            Button("接続設定", systemImage: "gearshape") { editConnection() }
-          }.labelStyle(.iconOnly).buttonStyle(.borderless).padding(.horizontal, 12)
+            Menu {
+              Button("再読み込み", systemImage: "arrow.clockwise") { Task { await inbox.refresh() } }
+                .disabled(inbox.scanning)
+              Button("接続設定", systemImage: "gearshape") { editConnection() }
+            } label: {
+              Image(systemName: "ellipsis.circle").frame(width: 44, height: 44)
+            }.accessibilityLabel("その他")
+          }.labelStyle(.iconOnly).buttonStyle(.borderless).padding(.leading, 12)
           if let notice = inbox.notice {
             Label(notice, systemImage: "wifi.exclamationmark").foregroundStyle(.orange).padding()
           }
@@ -327,15 +367,16 @@ struct Conversations: View {
               Button {
                 composing = project
               } label: {
-                Image(systemName: "square.and.pencil").frame(width: 38, height: 42)
+                Image(systemName: "square.and.pencil").frame(minWidth: 44, minHeight: 44)
+                  .contentShape(Rectangle())
               }
               .accessibilityLabel(project.name + " に新しい会話").accessibilityIdentifier(
                 "new-" + project.name)
-            }.padding(.leading, 12).padding(.top, 16)
+            }.padding(.leading, 12).padding(.top, 8)
             ForEach(inbox.threads[project.id] ?? []) { row in
               Button {
                 select(row)
-                if compact { sidebar = false }
+                sidebar = false
               } label: {
                 ThreadRow(
                   thread: row, selected: currentID == row.id,
@@ -347,7 +388,8 @@ struct Conversations: View {
           }
           if inbox.projects.isEmpty && inbox.scanning { ProgressView().padding() }
         }.padding(12)
-      }.refreshable { await inbox.refresh() }.background(
+      }.tint(appearance == .dark ? Color(red: 0.72, green: 0.75, blue: 1) : .indigo)
+      .refreshable { await inbox.refresh() }.background(
         Color(uiColor: .secondarySystemGroupedBackground))
   }
   var body: some View {
@@ -355,8 +397,11 @@ struct Conversations: View {
       let compact = size.size.width < 710
       HStack(spacing: 0) {
         if sidebar {
-          list(compact: compact).frame(
-            width: compact ? size.size.width : min(350, size.size.width * 0.38))
+          list().frame(
+            width: compact
+              ? size.size.width
+              : (typeSize.isAccessibilitySize
+                ? min(500, size.size.width * 0.5) : min(350, size.size.width * 0.38)))
           Divider()
         }
         if !compact || !sidebar {
@@ -364,7 +409,9 @@ struct Conversations: View {
             Group {
               if let active {
                 threadDetail(active)
-                  .onChange(of: active.id, initial: true) { _, id in selected = id }
+                  .onChange(of: active.id, initial: true) { _, id in
+                    if !compact || selected != nil { selected = id }
+                  }
                   .onChange(of: active.replyIDs) { _, _ in markRead(active) }
               } else {
                 ContentUnavailableView(
@@ -386,8 +433,9 @@ struct Conversations: View {
     .sheet(item: $composing) { project in
       StartThread(project: project) { start in
         try await inbox.create(start)
+        sidebar = false
         selected = start.project + "/" + start.target
-        showBoard = true
+        timelineOpen = false
       }
     }
     .tint(.indigo)
@@ -470,14 +518,16 @@ struct TurnCard: View {
             .font(.subheadline)
         }
         Spacer()
-        if turn.post.title != "default" {
+        if !turn.post.title.isEmpty && turn.post.title != "default" {
           Text(turn.post.title).lineLimit(1).foregroundStyle(.secondary)
         }
       }
       Label(turn.post.projectLabel, systemImage: "arrow.triangle.branch")
         .font(.subheadline.weight(.medium)).foregroundStyle(.indigo).textSelection(.enabled)
-      Text(turn.post.message).font(.title3).accessibilityIdentifier(
-        "post-message-" + (turn.post.branch ?? ""))
+      if !turn.post.message.isEmpty {
+        Text(turn.post.message).font(.title3).accessibilityIdentifier(
+          "post-message-" + (turn.post.branch ?? ""))
+      }
       if !turn.post.images.isEmpty {
         ScrollView(.horizontal, showsIndicators: false) {
           LazyHStack(alignment: .top, spacing: 16) {

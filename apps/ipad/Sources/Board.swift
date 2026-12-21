@@ -1,75 +1,6 @@
 import PencilKit
 import SwiftUI
-
-// All geometry, including PencilKit strokes, is in unzoomed board points.
-// Adjacent cells tile the paper, so even ink in the gutter has a destination.
-struct BoardLayout {
-  var width: CGFloat = 480
-  var height: CGFloat = 720
-  var center: CGPoint { CGPoint(x: width / 2, y: height / 2) }
-  var panel: CGRect { CGRect(x: center.x - 240, y: center.y - 360, width: 480, height: 720) }
-
-  func cell(_ index: Int) -> CGRect {
-    CGRect(x: CGFloat(index) * width, y: 0, width: width, height: height)
-  }
-
-  func fit(_ size: CGSize, in box: CGRect) -> CGRect {
-    let scale = min(box.width / size.width, box.height / size.height)
-    let w = size.width * scale
-    let h = size.height * scale
-    return CGRect(x: box.midX - w / 2, y: box.midY - h / 2, width: w, height: h)
-  }
-
-  func photo(_ picture: Picture) -> CGRect {
-    let screen = picture.screen
-    return fit(
-      CGSize(width: screen.width, height: screen.height),
-      in: CGRect(x: panel.minX + 90, y: panel.minY + 120, width: 300, height: 450))
-  }
-
-  func targets(_ drawing: PKDrawing, count: Int) -> [Int] {
-    var result = IndexSet()
-    for stroke in drawing.strokes {
-      let rect = stroke.renderBounds.intersection(
-        CGRect(x: 0, y: 0, width: width * CGFloat(count), height: height))
-      guard !rect.isNull, !rect.isEmpty else { continue }
-      let first = Int(rect.minX / width)
-      let last = min(count - 1, Int(rect.maxX.nextDown / width))
-      if first <= last { result.insert(integersIn: first...last) }
-    }
-    return Array(result)
-  }
-
-  @MainActor
-  func render(_ picture: Picture, original: Data, drawing: PKDrawing, index: Int) throws -> Data {
-    guard let image = UIImage(data: original) else { throw ExchangeError.invalid }
-    let size = CGSize(width: picture.screen.width, height: picture.screen.height)
-    let region = cell(index)
-    var crop = panel.offsetBy(dx: region.minX, dy: 0)
-    for stroke in drawing.strokes where stroke.renderBounds.intersects(region) {
-      crop = crop.union(stroke.renderBounds.insetBy(dx: -12, dy: -12).intersection(region))
-    }
-    let page = fit(crop.size, in: CGRect(origin: .zero, size: size))
-    let scale = page.width / crop.width
-    let format = UIGraphicsImageRendererFormat()
-    format.scale = 1
-    format.opaque = true
-    format.preferredRange = .standard
-    // Render just this slice. The receiver expects the original pixel dimensions.
-    let ink = drawing.image(from: crop, scale: scale)
-    return UIGraphicsImageRenderer(size: size, format: format).pngData { context in
-      UIColor.white.setFill()
-      context.fill(CGRect(origin: .zero, size: size))
-      context.cgContext.translateBy(x: page.minX, y: page.minY)
-      context.cgContext.scaleBy(x: scale, y: scale)
-      let rect = photo(picture).offsetBy(dx: region.minX - crop.minX, dy: -crop.minY)
-      image.draw(in: rect)
-      UIColor(white: 0.84, alpha: 1).setStroke()
-      context.stroke(rect.insetBy(dx: -0.5, dy: -0.5))
-      ink.draw(in: CGRect(origin: .zero, size: crop.size))
-    }
-  }
-}
+import UIKit.UIGestureRecognizerSubclass
 
 @MainActor
 final class BoardSession: NSObject, ObservableObject, PKCanvasViewDelegate {
@@ -78,6 +9,16 @@ final class BoardSession: NSObject, ObservableObject, PKCanvasViewDelegate {
   weak var surface: BoardSurface?
   @Published var cards: [Picture] = []
   @Published var targets: [Int] = []
+  @Published var groupTarget: String?
+  var groups: [String: String] {
+    var result = [String: String]()
+    for card in cards {
+      for group in card.turn.post.groups ?? [] where group.members.contains(card.screen.id) {
+        result[card.turn.id + "/" + group.id] = group.title + " · " + card.turn.post.round
+      }
+    }
+    return result
+  }
   @Published var busy = false
   @Published var feedback: String?
   @Published var failure: String?
@@ -98,6 +39,8 @@ final class BoardSession: NSObject, ObservableObject, PKCanvasViewDelegate {
     canvas.backgroundColor = .clear
     canvas.overrideUserInterfaceStyle = .light
     canvas.contentInsetAdjustmentBehavior = .never
+    canvas.showsHorizontalScrollIndicator = false
+    canvas.showsVerticalScrollIndicator = false
     canvas.bounces = false
     canvas.bouncesZoom = false
     canvas.maximumZoomScale = 4
@@ -105,9 +48,7 @@ final class BoardSession: NSObject, ObservableObject, PKCanvasViewDelegate {
   }
 
   func update(_ items: [TimelineItem]) {
-    incoming = items.filter { $0.message == nil }.flatMap { event in
-      event.turn.post.images.map { Picture(turn: event.turn, screen: $0) }
-    }
+    incoming = BoardLayout.pictures(items)
     // A refresh must never move an image underneath an unsent note.
     if !busy && canvas.drawing.strokes.isEmpty { arrange() }
   }
@@ -118,6 +59,8 @@ final class BoardSession: NSObject, ObservableObject, PKCanvasViewDelegate {
         || cards.first?.turn.post.project.name != incoming.first?.turn.post.project.name
         || cards.map({ $0.turn.post.token }) != incoming.map({ $0.turn.post.token })
     else { return }
+    groupTarget = nil
+    layout = BoardLayout(incoming)
     cards = incoming
     surface?.reload()
   }
@@ -127,7 +70,7 @@ final class BoardSession: NSObject, ObservableObject, PKCanvasViewDelegate {
 
   func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
     guard !busy else { return }
-    targets = layout.targets(canvas.drawing, count: cards.count)
+    targets = layout.regions(canvas.drawing).keys.sorted()
     if !targets.isEmpty { feedback = nil }
     if targets.isEmpty { arrange() }
   }
@@ -141,14 +84,21 @@ final class BoardSession: NSObject, ObservableObject, PKCanvasViewDelegate {
       busy = false
     }
     let drawing = canvas.drawing
-    let indices = targets
+    let crops = layout.regions(drawing)
+    let group = groupTarget
+    let indices =
+      group.map { key in layout.slots.indices.filter { layout.slots[$0].group == key } }
+      ?? crops.keys.sorted()
+    guard !indices.isEmpty else { return }
     var confirmed = 0
+    var references = [String]()
     do {
-      for index in indices {
+      for index in indices where group == nil {
         let picture = cards[index]
         let source = try await exchange.open(picture)
         let png = try autoreleasepool {
-          try layout.render(picture, original: source.original, drawing: drawing, index: index)
+          try layout.render(
+            picture, original: source.original, drawing: drawing, index: index, crop: crops[index]!)
         }
         // Retrying an identical crop reuses its UUID. An edit after a partial
         // failure must not be dropped just because the card index is unchanged.
@@ -160,13 +110,42 @@ final class BoardSession: NSObject, ObservableObject, PKCanvasViewDelegate {
             picture, baseline: source, ink: png, text: nil, audio: nil, id: id)
           delivered.insert(id)
         }
+        references.append(
+          picture.turn.post.round + "/" + picture.screen.id + " " + id.uuidString.lowercased())
         confirmed += 1
+      }
+      // The existing wire format requires every image reply to reference a
+      // real original with matching dimensions. Attach the overview to the
+      // largest participating original and link the crops in its ordinary note.
+      if indices.count > 1 || group != nil,
+        let anchor = indices.max(by: {
+          cards[$0].screen.width * cards[$0].screen.height < cards[$1].screen.width
+            * cards[$1].screen.height
+        })
+      {
+        let picture = cards[anchor]
+        let map = try await layout.snapshot(
+          cards: cards, indices: indices, anchor: anchor, drawing: drawing, exchange: exchange)
+        let note: String
+        if let group {
+          note =
+            "セット全体 · " + (groups[group] ?? group) + "\n"
+            + indices.map { cards[$0].screen.id }.joined(separator: ", ")
+        } else {
+          note = "マップ全体図\n" + references.joined(separator: "\n")
+        }
+        let key = note + SyncClient.digest(map)
+        let id = requests[key] ?? UUID()
+        requests[key] = id
+        let source = try await exchange.open(picture)
+        try await exchange.save(picture, baseline: source, ink: map, text: note, audio: nil, id: id)
       }
       requests.removeAll()
       delivered.removeAll()
       canvas.drawing = PKDrawing()
       canvas.undoManager?.removeAllActions()
       targets = []
+      groupTarget = nil
       feedback = String(indices.count) + " 枚を会話に送りました"
       arrange()
     } catch {
@@ -183,6 +162,9 @@ final class BoardShelf: ObservableObject {
   private var sessions: [String: BoardSession] = [:]
   func session(for key: String) -> BoardSession {
     if let session = sessions[key] { return session }
+    sessions = sessions.filter {
+      $0.value.busy || !$0.value.canvas.drawing.strokes.isEmpty || $0.value.surface != nil
+    }
     let session = BoardSession()
     sessions[key] = session
     return session
@@ -190,52 +172,24 @@ final class BoardShelf: ObservableObject {
 }
 
 private final class PaperCard: UIView {
-  let photo = UIImageView()
+  private let photo = UIImageView()
+  private let label = UILabel()
   private var loader: Task<Void, Never>?
-
-  init(picture: Picture, index: Int, exchange: Exchange, layout: BoardLayout) {
-    super.init(frame: layout.cell(index))
-    let divider = CAShapeLayer()
-    divider.strokeColor = UIColor(white: 0.75, alpha: 1).cgColor
-    divider.lineDashPattern = [5, 7]
-    let path = UIBezierPath()
-    path.move(to: CGPoint(x: 0, y: 12))
-    path.addLine(to: CGPoint(x: 0, y: layout.height - 12))
-    divider.path = path.cgPath
-    if index > 0 { layer.addSublayer(divider) }
-
-    let post = picture.turn.post
-    let context = UILabel(
-      frame: CGRect(x: layout.panel.minX + 12, y: layout.panel.minY + 8, width: 456, height: 24))
-    context.font = .systemFont(ofSize: 17, weight: .semibold)
-    context.textColor = .systemIndigo
-    context.text = post.projectLabel
-    context.adjustsFontSizeToFitWidth = true
-    context.minimumScaleFactor = 0.72
-    context.lineBreakMode = .byTruncatingMiddle
-    let title = UILabel(
-      frame: CGRect(x: layout.panel.minX + 30, y: layout.panel.minY + 30, width: 420, height: 30))
-    title.font = .systemFont(ofSize: 22, weight: .semibold)
-    title.textColor = UIColor(white: 0.16, alpha: 1)
-    title.text = picture.screen.caption.isEmpty ? picture.screen.name : picture.screen.caption
-    let detail = UILabel(
-      frame: CGRect(x: layout.panel.minX + 30, y: layout.panel.minY + 62, width: 420, height: 26))
-    detail.font = .systemFont(ofSize: 17, weight: .medium)
-    detail.textColor = UIColor(white: 0.36, alpha: 1)
-    detail.text = [post.round, post.speaker, post.message].joined(separator: "  ·  ")
-    for label in [context, title, detail] {
-      label.textAlignment = .center
-      addSubview(label)
+  init(picture: Picture, slot: BoardLayout.Slot, exchange: Exchange) {
+    super.init(frame: .zero)
+    label.font = UIFontMetrics(forTextStyle: .caption1).scaledFont(
+      for: .monospacedDigitSystemFont(ofSize: 13, weight: .semibold), maximumPointSize: 18)
+    label.adjustsFontForContentSizeCategory = true
+    label.textColor = UIColor { traits in
+      UIColor(white: traits.userInterfaceStyle == .dark ? 0.82 : 0.30, alpha: 1)
     }
-    photo.frame = layout.photo(picture)
+    label.text = slot.title
+    label.adjustsFontSizeToFitWidth = true
+    addSubview(label)
     photo.backgroundColor = .white
     photo.contentMode = .scaleAspectFit
-    photo.layer.shadowOpacity = 0.12
-    photo.layer.shadowRadius = 9
-    photo.layer.shadowOffset = CGSize(width: 0, height: 3)
-    photo.layer.shadowPath = UIBezierPath(rect: photo.bounds).cgPath
-    photo.layer.borderWidth = 0.7
-    photo.layer.borderColor = UIColor(white: 0.85, alpha: 1).cgColor
+    photo.layer.borderWidth = 0.5
+    photo.layer.borderColor = UIColor.black.withAlphaComponent(0.12).cgColor
     addSubview(photo)
     loader = Task { [weak self] in
       do {
@@ -243,23 +197,63 @@ private final class PaperCard: UIView {
         try Task.checkCancellation()
         self?.photo.image = UIImage(cgImage: preview)
       } catch {
-        self?.photo.image = UIImage(systemName: "wifi.exclamationmark")
+        if !Task.isCancelled { self?.photo.image = UIImage(systemName: "wifi.exclamationmark") }
       }
     }
+  }
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    label.frame = CGRect(x: 0, y: 0, width: bounds.width, height: 22)
+    photo.frame = CGRect(x: 0, y: 26, width: bounds.width, height: bounds.height - 26)
   }
   required init?(coder: NSCoder) { fatalError() }
   deinit { loader?.cancel() }
 }
 
-// The photos sit below a transparent PKCanvasView. Its own scroll view is the
-// only gesture owner, and the photo strip follows the same scale and offset.
+// Claim only direct touches beginning at the right edge, before PencilKit's
+// optional finger drawing can turn the swipe into a stroke.
+private final class TimelinePull: UIGestureRecognizer {
+  private var start = CGPoint.zero
+  override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+    guard let view, state == .possible, touches.count == 1, let touch = touches.first,
+      touch.type == .direct, touch.location(in: view).x >= view.bounds.maxX - 36
+    else {
+      state = state == .possible ? .failed : .cancelled
+      return
+    }
+    start = touch.location(in: view)
+    state = .began
+  }
+  override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+    guard let point = touches.first?.location(in: view) else { return }
+    let dx = start.x - point.x
+    if dx > 40 && dx > abs(point.y - start.y) { state = .ended }
+  }
+  override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { state = .cancelled }
+  override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+    state = .cancelled
+  }
+}
+
 final class BoardSurface: UIView {
   let session: BoardSession
-  let exchange: Exchange
-  private let strip = UIView()
+  private let exchange: Exchange
+  private let diagram = DiagramView()
+  var openTimeline: (() -> Void)?
+  @objc private func pullTimeline(_ gesture: UIGestureRecognizer) {
+    if gesture.state == .ended { openTimeline?() }
+  }
+  private let grid = BoardGrid()
+  var showsGrid: Bool = true {
+    didSet {
+      guard oldValue != showsGrid else { return }
+      grid.layer.isHidden = !showsGrid
+      if showsGrid { align() }
+    }
+  }
+  private let paper = UIView()
   private var visible: [Int: PaperCard] = [:]
   private var priorSize = CGSize.zero
-  private var previousCount = 0
   private var layingOut = false
 
   init(session: BoardSession, exchange: Exchange) {
@@ -267,111 +261,131 @@ final class BoardSurface: UIView {
     self.exchange = exchange
     super.init(frame: .zero)
     clipsToBounds = true
-    backgroundColor = UIColor(white: 0.93, alpha: 1)
-    let paper = UIGraphicsImageRenderer(size: CGSize(width: 20, height: 20)).image { ctx in
-      UIColor(red: 0.986, green: 0.983, blue: 0.968, alpha: 1).setFill()
-      ctx.fill(CGRect(x: 0, y: 0, width: 20, height: 20))
-      UIColor(white: 0.86, alpha: 1).setFill()
-      ctx.cgContext.fillEllipse(in: CGRect(x: 9, y: 9, width: 1.5, height: 1.5))
+    backgroundColor = UIColor { traits in
+      traits.userInterfaceStyle == .dark
+        ? UIColor(red: 0.105, green: 0.111, blue: 0.135, alpha: 1)
+        : UIColor(red: 0.953, green: 0.957, blue: 0.969, alpha: 1)
     }
-    strip.backgroundColor = UIColor(patternImage: paper)
-    strip.isUserInteractionEnabled = false
-    addSubview(strip)
+    grid.updateAppearance(traitCollection)
+    registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) {
+      (view: BoardSurface, _: UITraitCollection) in
+      view.grid.updateAppearance(view.traitCollection)
+    }
+    layer.addSublayer(grid.layer)
+    paper.isUserInteractionEnabled = false
+    diagram.backgroundColor = .clear
+    diagram.isUserInteractionEnabled = false
+    addSubview(diagram)
+    addSubview(paper)
+    let edge = TimelinePull(target: self, action: #selector(pullTimeline))
+    edge.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+    addGestureRecognizer(edge)
+    session.canvas.panGestureRecognizer.require(toFail: edge)
+    session.canvas.drawingGestureRecognizer.require(toFail: edge)
     addSubview(session.canvas)
     session.surface = self
   }
   required init?(coder: NSCoder) { fatalError() }
 
   func reload() {
-    for card in visible.values { card.removeFromSuperview() }
+    visible.values.forEach { $0.removeFromSuperview() }
     visible.removeAll()
+    priorSize = .zero
     setNeedsLayout()
   }
 
   override func layoutSubviews() {
     super.layoutSubviews()
-    let count = session.cards.count
-    guard bounds.width > 0, bounds.height > 0, count > 0 else { return }
-    guard bounds.size != priorSize || count != previousCount else {
+    guard bounds.width > 0, bounds.height > 0, !session.cards.isEmpty else { return }
+    guard bounds.size != priorSize else {
       align()
       return
     }
-    layingOut = true
     let canvas = session.canvas
-    let columns = CGFloat(min(2, count))
-    var scale = min(bounds.width / (480 * columns), bounds.height / 720)
-    if canvas.drawing.strokes.isEmpty && !session.busy {
-      session.layout = BoardLayout(
-        width: max(480, bounds.width / (scale * columns)),
-        height: max(720, bounds.height / scale))
-      for card in visible.values { card.removeFromSuperview() }
-      visible.removeAll()
-    }
-    let layout = session.layout
-    scale = max(
-      scale, bounds.height / layout.height, bounds.width / (layout.width * CGFloat(count)))
-    let oldScale = canvas.zoomScale
-    let restore = priorSize == .zero && canvas.bounds.width > 0 && !canvas.drawing.strokes.isEmpty
-    let follow =
-      !restore
-      && (previousCount == 0
-        || canvas.contentOffset.x + canvas.bounds.width >= canvas.contentSize.width - 2)
-    let oldX = canvas.contentOffset.x / oldScale
-    let oldY = canvas.contentOffset.y / oldScale
-    let zoom =
-      !restore && (priorSize == .zero || abs(oldScale - canvas.minimumZoomScale) < 0.001)
-      ? scale : max(scale, oldScale)
+    let previous = canvas.bounds.size
+    let center = CGPoint(
+      x: canvas.bounds.midX / canvas.zoomScale, y: canvas.bounds.midY / canvas.zoomScale)
+    let zoom = canvas.zoomScale
+    let restore = previous.width > 0 && (priorSize != .zero || !canvas.drawing.strokes.isEmpty)
+    layingOut = true
     priorSize = bounds.size
-    previousCount = count
-    let size = CGSize(width: layout.width * CGFloat(count), height: layout.height)
+    diagram.frame = bounds
+    paper.frame = bounds
     canvas.frame = bounds
-    canvas.minimumZoomScale = min(1, scale)
+    canvas.minimumZoomScale = 0.01
+    canvas.maximumZoomScale = 5
     canvas.zoomScale = 1
-    canvas.contentSize = size
-    canvas.minimumZoomScale = scale
-    canvas.maximumZoomScale = max(4, scale * 3)
-    canvas.zoomScale = zoom
-    canvas.contentSize = CGSize(width: size.width * zoom, height: size.height * zoom)
+    canvas.contentSize = session.layout.extent
+    layingOut = false
+    if restore { move(center, zoom: zoom) } else { focusLatest() }
+  }
+
+  private func move(_ point: CGPoint, zoom: CGFloat) {
+    let canvas = session.canvas
+    let scale = min(canvas.maximumZoomScale, max(canvas.minimumZoomScale, zoom))
+    layingOut = true
+    canvas.setZoomScale(scale, animated: false)
+    let size = session.layout.extent
+    canvas.contentSize = CGSize(width: size.width * scale, height: size.height * scale)
+    // Do not expose unwritable space beyond PencilKit's drawing area.
+    let padX = max(0, (bounds.width - canvas.contentSize.width) / 2)
+    let padY = max(0, (bounds.height - canvas.contentSize.height) / 2)
+    canvas.contentInset = UIEdgeInsets(top: padY, left: padX, bottom: padY, right: padX)
     canvas.contentOffset = CGPoint(
-      x: follow ? max(0, canvas.contentSize.width - bounds.width) : oldX * zoom,
-      y: oldY * zoom)
+      x: point.x * scale - bounds.width / 2, y: point.y * scale - bounds.height / 2)
     layingOut = false
     align()
   }
 
+  func fit(_ rect: CGRect) {
+    guard rect.width > 0, rect.height > 0 else { return }
+    let z = min(bounds.width / rect.width, bounds.height / rect.height)
+    session.canvas.minimumZoomScale = min(0.1, z)
+    move(CGPoint(x: rect.midX, y: rect.midY), zoom: z)
+  }
+  func focusLatest() {
+    let slots = session.layout.slots
+    let keys = Set(slots.suffix(2).compactMap(\.group))
+    let frames = slots.enumerated().reduce(CGRect.null) { rect, entry in
+      entry.offset >= slots.count - 2 || entry.element.group.map(keys.contains) == true
+        ? rect.union(entry.element.bounds) : rect
+    }
+    let focus = session.layout.links.reduce(frames) { current, link in
+      frames.intersects(link.source) || frames.intersects(link.destination)
+        ? current.union(link.bounds) : current
+    }
+    fit(focus.insetBy(dx: -12, dy: -26))
+  }
+  func fitAll() {
+    session.canvas.layer.removeAllAnimations()
+    session.canvas.setContentOffset(session.canvas.contentOffset, animated: false)
+    fit(session.layout.overview(session.canvas.drawing))
+  }
+
   func align() {
     let canvas = session.canvas
-    guard !layingOut, canvas.superview === self, bounds.width > 0, !session.cards.isEmpty else {
-      return
-    }
+    guard !layingOut, canvas.superview === self, bounds.width > 0 else { return }
     let scale = canvas.zoomScale
-    let layout = session.layout
-    let width = layout.width * CGFloat(session.cards.count)
-    let padX = max(0, (bounds.width - width * scale) / 2)
-    let padY = max(0, (bounds.height - layout.height * scale) / 2)
-    let inset = UIEdgeInsets(top: padY, left: padX, bottom: padY, right: padX)
-    if canvas.contentInset != inset { canvas.contentInset = inset }
     let offset = canvas.contentOffset
-    strip.frame = CGRect(
-      x: -offset.x, y: -offset.y, width: width * scale, height: layout.height * scale)
-    let first = max(0, Int(floor(offset.x / (scale * layout.width))) - 1)
-    let end = min(
-      session.cards.count, Int(ceil((offset.x + bounds.width) / (scale * layout.width))) + 1)
-    guard first < end else { return }
-    for (i, view) in visible where !(first..<end).contains(i) {
-      view.removeFromSuperview()
-      visible[i] = nil
-    }
-    for i in first..<end {
-      if visible[i] == nil {
-        let card = PaperCard(
-          picture: session.cards[i], index: i, exchange: exchange, layout: layout)
-        strip.addSubview(card)
-        visible[i] = card
+    grid.align(
+      size: bounds.size, zoom: scale, offset: offset, displayScale: traitCollection.displayScale)
+    diagram.align(session.layout.links, zoom: scale, offset: offset)
+    let clip = bounds.insetBy(dx: -80, dy: -80)
+    for (i, slot) in session.layout.slots.enumerated() {
+      let r = slot.image
+      let frame = CGRect(
+        x: r.minX * scale - offset.x, y: r.minY * scale - offset.y - 26, width: r.width * scale,
+        height: r.height * scale + 26)
+      guard clip.intersects(frame) else {
+        visible.removeValue(forKey: i)?.removeFromSuperview()
+        continue
       }
-      let view = visible[i]!
-      view.transform = CGAffineTransform(scaleX: scale, y: scale)
-      view.center = CGPoint(x: layout.cell(i).midX * scale, y: layout.height / 2 * scale)
+      if visible[i] == nil {
+        let view = PaperCard(picture: session.cards[i], slot: slot, exchange: exchange)
+        paper.addSubview(view)
+        visible[i] = view
+      }
+      visible[i]?.frame = frame
     }
   }
 }
@@ -379,62 +393,65 @@ final class BoardSurface: UIView {
 private struct BoardCanvas: UIViewRepresentable {
   let session: BoardSession
   let exchange: Exchange
+  let showsGrid: Bool
+  let openTimeline: () -> Void
   func makeUIView(context: Context) -> BoardSurface {
     BoardSurface(session: session, exchange: exchange)
   }
-  func updateUIView(_ view: BoardSurface, context: Context) {}
+  func updateUIView(_ view: BoardSurface, context: Context) {
+    view.showsGrid = showsGrid
+    view.openTimeline = openTimeline
+  }
 }
 
 struct BoardView: View {
   @ObservedObject var session: BoardSession
   let items: [TimelineItem]
   let exchange: Exchange
+
+  @Binding var sidebar: Bool
+  @Binding var timelineOpen: Bool
   let refresh: () async -> Void
+  @AppStorage("board.showGrid") private var showsGrid = true
+  @State private var history = false
 
   var body: some View {
     VStack(spacing: 0) {
+      ViewThatFits(in: .horizontal) {
+        controls(narrow: false)
+        controls(narrow: true)
+      }.frame(minHeight: 54).background(.background)
+      Divider()
       if session.cards.isEmpty {
-        ContentUnavailableView(
-          "まだ画像がありません", systemImage: "photo.on.rectangle",
-          description: Text("画像が投稿されるとここに並びます。"))
+        ContentUnavailableView("まだ画像がありません", systemImage: "photo.on.rectangle")
+          .overlay(alignment: .trailing) {
+            Color.clear.frame(width: 36).contentShape(Rectangle())
+              .gesture(
+                DragGesture().onEnded { if $0.translation.width < -40 { timelineOpen = true } })
+          }
       } else {
-        BoardCanvas(session: session, exchange: exchange)
-        Divider()
-        HStack {
-          Text(session.feedback ?? (String(session.cards.count) + " 枚  ·  点線までが各画像の余白です"))
-            .lineLimit(1).minimumScaleFactor(0.7)
-          Spacer()
-          Button("最新へ", systemImage: "arrow.right.to.line") {
-            let canvas = session.canvas
-            canvas.setZoomScale(canvas.minimumZoomScale, animated: false)
-            canvas.setContentOffset(
-              CGPoint(
-                x: max(-canvas.contentInset.left, canvas.contentSize.width - canvas.bounds.width),
-                y: -canvas.contentInset.top), animated: true)
-          }.accessibilityIdentifier("board-latest")
-        }.font(.footnote).foregroundStyle(.secondary).padding(.horizontal).padding(.top, 9)
-        ViewThatFits(in: .horizontal) {
-          HStack(spacing: 18) {
-            tools
-            Spacer()
-            actions
-          }
-          VStack {
-            HStack { tools }
-            HStack { actions }
-          }
-        }.padding(12).disabled(session.busy)
+        BoardCanvas(
+          session: session, exchange: exchange, showsGrid: showsGrid,
+          openTimeline: { timelineOpen = true }
+        ).ignoresSafeArea(
+          edges: .bottom)
       }
     }
-    .background(.regularMaterial)
-    .onChange(of: items.map { $0.id + $0.turn.post.token + $0.turn.post.project.name }, initial: true) { _, _ in
-      session.update(items)
+    .sheet(isPresented: $history) { BoardHistory(items: items, exchange: exchange) }
+    .onChange(
+      of: items.map { $0.id + $0.turn.post.token + $0.turn.post.project.name }, initial: true
+    ) { _, _ in session.update(items) }
+    .task(id: session.feedback) {
+      guard session.feedback != nil else { return }
+      do {
+        try await Task.sleep(for: .seconds(2))
+        session.feedback = nil
+      } catch {}
     }
     .alert(
       "送信できませんでした",
       isPresented: Binding(
-        get: { session.failure != nil },
-        set: { if !$0 { session.failure = nil } })
+        get: { session.failure != nil }, set: { if !$0 { session.failure = nil } })
     ) {
       Button("閉じる", role: .cancel) {}
     } message: {
@@ -442,43 +459,125 @@ struct BoardView: View {
     }
   }
 
-  @ViewBuilder private var tools: some View {
-    HStack(spacing: 6) {
-      ForEach(InkTool.allCases, id: \.self) { tool in
-        Button {
-          session.tool = tool
+  private func controls(narrow: Bool) -> some View {
+    HStack(spacing: 0) {
+      Button("サイドバー", systemImage: "sidebar.left") {
+        timelineOpen = false
+        sidebar.toggle()
+      }.accessibilityIdentifier(
+        "sidebar-toggle")
+      Button("会話", systemImage: "bubble.left.and.bubble.right") { timelineOpen.toggle() }
+        .foregroundStyle(timelineOpen ? Color.indigo : Color.primary)
+      if !narrow {
+        if let round = items.last(where: { $0.message == nil })?.turn.post.round {
+          Button {
+            history = true
+          } label: {
+            Text("#" + String(Int(round.dropFirst()) ?? 0)).font(.subheadline.monospacedDigit())
+          }.accessibilityLabel("版履歴")
+        }
+        Spacer(minLength: 4)
+        ForEach(InkTool.allCases, id: \.self) { tool in toolButton(tool) }
+        Button("取り消す", systemImage: "arrow.uturn.backward") { session.canvas.undoManager?.undo() }
+        Button("やり直す", systemImage: "arrow.uturn.forward") { session.canvas.undoManager?.redo() }
+      } else {
+        Menu {
+          ForEach(InkTool.allCases, id: \.self) { tool in
+            Button(tool.rawValue) { session.tool = tool }
+          }
+          Button("やり直す", systemImage: "arrow.uturn.forward") { session.canvas.undoManager?.redo() }
         } label: {
-          Image(systemName: tool == .eraser ? "eraser" : "pencil.tip")
-            .foregroundStyle(tool == .red ? Color.red : tool == .blue ? .blue : .primary)
-            .frame(width: 40, height: 40)
-            .background(session.tool == tool ? Color.indigo.opacity(0.15) : .clear, in: Circle())
-        }.accessibilityLabel(tool.rawValue)
+          Image(systemName: session.tool == .eraser ? "eraser" : "pencil.tip").foregroundStyle(
+            session.tool == .blue ? Color.blue : session.tool == .red ? .red : .primary
+          )
+          .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        }.accessibilityLabel(session.tool.rawValue)
+        Button("取り消す", systemImage: "arrow.uturn.backward") { session.canvas.undoManager?.undo() }
       }
-    }
-    Divider().frame(height: 24)
-    Button("取り消す", systemImage: "arrow.uturn.backward") { session.canvas.undoManager?.undo() }
-      .labelStyle(.iconOnly)
-    Button("やり直す", systemImage: "arrow.uturn.forward") { session.canvas.undoManager?.redo() }
-      .labelStyle(.iconOnly)
+      Spacer(minLength: 2)
+      Menu {
+        if !session.groups.isEmpty {
+          Menu("返信先", systemImage: "square.stack") {
+            Button("画像ごと") { session.groupTarget = nil }
+            ForEach(session.groups.keys.sorted(), id: \.self) { key in
+              Button("セット全体 · " + (session.groups[key] ?? key)) { session.groupTarget = key }
+            }
+          }
+        }
+        Button("版履歴", systemImage: "clock.arrow.circlepath") { history = true }
+        Button("最新へ", systemImage: "arrow.right.to.line") { session.surface?.focusLatest() }
+        Toggle("グリッドを表示", systemImage: "grid", isOn: $showsGrid)
+        Toggle("指でも描く", systemImage: "hand.draw", isOn: $session.finger).accessibilityIdentifier(
+          "board-finger")
+      } label: {
+        Image(systemName: "ellipsis.circle").frame(minWidth: 44, minHeight: 44).contentShape(
+          Rectangle())
+      }.accessibilityIdentifier("board-more").accessibilityLabel("その他")
+      Button("全体を表示", systemImage: "arrow.up.left.and.arrow.down.right") {
+        session.surface?.fitAll()
+      }.accessibilityIdentifier("board-fit")
+      Button {
+        Task {
+          await session.send(exchange)
+          await refresh()
+        }
+      } label: {
+        HStack(spacing: 5) {
+          if session.busy {
+            ProgressView()
+          } else if session.feedback != nil {
+            Image(systemName: "checkmark")
+          } else {
+            Image(systemName: "paperplane.fill")
+            if !narrow {
+              Text(
+                session.groupTarget != nil
+                  ? "セットに送信" : session.targets.isEmpty ? "送信" : "\(session.targets.count)枚を送る"
+              ).font(
+                .subheadline.bold())
+            }
+          }
+        }.foregroundStyle(
+          session.targets.isEmpty && session.feedback == nil
+            ? Color(uiColor: .secondaryLabel) : .white
+        )
+        .padding(.horizontal, narrow ? 10 : 16).frame(minWidth: 38, minHeight: 38)
+        .background(
+          session.targets.isEmpty && session.feedback == nil
+            ? Color(uiColor: .tertiarySystemFill) : Color(red: 0.31, green: 0.25, blue: 0.84),
+          in: Capsule()
+        )
+        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+      }.buttonStyle(MapButtonStyle()).disabled(session.busy || session.targets.isEmpty)
+        .accessibilityLabel(
+          session.feedback
+            ?? (session.groupTarget != nil
+              ? "セットに送信" : session.targets.isEmpty ? "送信" : String(session.targets.count) + " 枚を送る")
+        )
+        .accessibilityIdentifier("board-send")
+    }.fixedSize(horizontal: false, vertical: true).labelStyle(.iconOnly).buttonStyle(
+      MapButtonStyle()
+    ).tint(.primary)
+      .font(.title3.weight(.medium)).dynamicTypeSize(...DynamicTypeSize.xxxLarge).padding(
+        .horizontal, narrow ? 2 : 12)
   }
 
-  @ViewBuilder private var actions: some View {
-    Toggle("指でも描く", systemImage: "hand.draw", isOn: $session.finger)
-      .toggleStyle(.button).labelStyle(.iconOnly).accessibilityIdentifier("board-finger")
+  private func toolButton(_ tool: InkTool) -> some View {
     Button {
-      Task {
-        await session.send(exchange)
-        await refresh()
-      }
+      session.tool = tool
     } label: {
-      if session.busy {
-        ProgressView()
-      } else {
-        Label(
-          session.targets.isEmpty ? "画像を送る" : String(session.targets.count) + " 枚を送る",
-          systemImage: "paperplane.fill")
-      }
-    }.buttonStyle(.borderedProminent).disabled(session.targets.isEmpty)
-      .accessibilityIdentifier("board-send")
+      Image(systemName: tool == .eraser ? "eraser" : "pencil.tip")
+        .foregroundStyle(tool == .red ? Color.red : tool == .blue ? .blue : .primary)
+        .frame(width: 38, height: 38)
+        .background(session.tool == tool ? Color.indigo.opacity(0.12) : .clear, in: Circle())
+    }.accessibilityLabel(tool.rawValue).accessibilityAddTraits(
+      session.tool == tool ? .isSelected : [])
+  }
+}
+
+struct MapButtonStyle: ButtonStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()).opacity(
+      configuration.isPressed ? 0.4 : 1)
   }
 }
