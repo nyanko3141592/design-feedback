@@ -4,7 +4,7 @@ import ImageIO
 import UIKit
 
 struct Post: Decodable {
-  struct Project: Decodable { let id, name: String }
+  struct Project: Decodable, Identifiable { let id, name: String }
   struct Screen: Decodable, Identifiable {
     let id, name, caption, change, hash: String
     let width, height: Int
@@ -13,7 +13,12 @@ struct Post: Decodable {
   let schema: Int
   let author: String?
   var speaker: String { author ?? "エージェント" }
-  let project: Project
+  var project: Project
+  let branch: String?
+  var projectLabel: String {
+    guard let branch, !branch.isEmpty else { return project.name }
+    return project.name + " / " + branch
+  }
   let session, round, token, title, message, created: String
   let images: [Screen]
   var thread: String { project.id + "/" + session }
@@ -354,12 +359,14 @@ actor Exchange {
   }()
 
   static func downsample(_ source: CGImageSource?) throws -> CGImage {
-    guard let source, let image = CGImageSourceCreateThumbnailAtIndex(
-      source, 0, [
-        kCGImageSourceCreateThumbnailFromImageAlways: true,
-        kCGImageSourceThumbnailMaxPixelSize: 620,
-        kCGImageSourceShouldCacheImmediately: true,
-      ] as CFDictionary)
+    guard let source,
+      let image = CGImageSourceCreateThumbnailAtIndex(
+        source, 0,
+        [
+          kCGImageSourceCreateThumbnailFromImageAlways: true,
+          kCGImageSourceThumbnailMaxPixelSize: 620,
+          kCGImageSourceShouldCacheImmediately: true,
+        ] as CFDictionary)
     else { throw ExchangeError.invalid }
     return image
   }

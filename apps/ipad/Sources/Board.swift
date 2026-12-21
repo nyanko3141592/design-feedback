@@ -115,6 +115,7 @@ final class BoardSession: NSObject, ObservableObject, PKCanvasViewDelegate {
   private func arrange() {
     guard
       cards.map(\.id) != incoming.map(\.id)
+        || cards.first?.turn.post.project.name != incoming.first?.turn.post.project.name
         || cards.map({ $0.turn.post.token }) != incoming.map({ $0.turn.post.token })
     else { return }
     cards = incoming
@@ -204,6 +205,14 @@ private final class PaperCard: UIView {
     if index > 0 { layer.addSublayer(divider) }
 
     let post = picture.turn.post
+    let context = UILabel(
+      frame: CGRect(x: layout.panel.minX + 12, y: layout.panel.minY + 8, width: 456, height: 24))
+    context.font = .systemFont(ofSize: 17, weight: .semibold)
+    context.textColor = .systemIndigo
+    context.text = post.projectLabel
+    context.adjustsFontSizeToFitWidth = true
+    context.minimumScaleFactor = 0.72
+    context.lineBreakMode = .byTruncatingMiddle
     let title = UILabel(
       frame: CGRect(x: layout.panel.minX + 30, y: layout.panel.minY + 30, width: 420, height: 30))
     title.font = .systemFont(ofSize: 22, weight: .semibold)
@@ -214,7 +223,7 @@ private final class PaperCard: UIView {
     detail.font = .systemFont(ofSize: 17, weight: .medium)
     detail.textColor = UIColor(white: 0.36, alpha: 1)
     detail.text = [post.round, post.speaker, post.message].joined(separator: "  ·  ")
-    for label in [title, detail] {
+    for label in [context, title, detail] {
       label.textAlignment = .center
       addSubview(label)
     }
@@ -418,7 +427,7 @@ struct BoardView: View {
       }
     }
     .background(.regularMaterial)
-    .onChange(of: items.map { $0.id + $0.turn.post.token }, initial: true) { _, _ in
+    .onChange(of: items.map { $0.id + $0.turn.post.token + $0.turn.post.project.name }, initial: true) { _, _ in
       session.update(items)
     }
     .alert(

@@ -2,7 +2,7 @@
 
 With Go 1.25+ on macOS, run `pnpm build:server` followed by `apps/server/dist/sync-server "$PROJECT/.feedback/exchange"` from the repository root. The executable uses only the Go standard library. For persistent operation use the [LaunchAgent and Tailscale Serve instructions](../../docs/SETUP.md). The API binds to `127.0.0.1:47831`. Local processes and permitted tailnet clients have the same access. There is no application login. Never enable Funnel.
 
-One process serves one exchange directory. There is no separate database. The CLI remains the only publisher of posts. Let `P` be `/v1/posts/<session>/<round>`.
+Pass a local `projects.json` instead of an exchange path to register multiple projects. See [the configuration example](../../docs/SETUP.md). `GET /v1/projects` returns `{"projects":[{"id":"…","name":"…"}]}` without filesystem paths. Prepend `/projects/<id>` to every route below to select a root. Unprefixed routes always use the first registration. Unknown IDs never fall back to another project. All registered roots share the same tailnet permissions. There is no separate database. The CLI remains the only publisher of posts. Let `P` be `/v1/posts/<session>/<round>`.
 
 | Request | Response |
 | --- | --- |

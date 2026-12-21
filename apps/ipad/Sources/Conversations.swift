@@ -12,7 +12,8 @@ struct DesignFeedbackApp: App {
 final class Inbox: ObservableObject {
   let exchange = Exchange()
   private var turns: [Turn] = []
-  @Published var timeline: [TimelineItem] = []
+  @Published var projects: [Post.Project] = []
+  @Published var histories: [String: [TimelineItem]] = [:]
   @Published var roots: [URL] = []
   @Published var server: String =
     UserDefaults.standard.string(forKey: "syncServer") ?? SyncClient.defaultURL
@@ -24,7 +25,8 @@ final class Inbox: ObservableObject {
     UserDefaults.standard.set(useFolders, forKey: "useFolders")
     UserDefaults.standard.set(server, forKey: "syncServer")
     turns = []
-    timeline = []
+    projects = []
+    histories = [:]
     Task { await refresh() }
   }
   @Published var notice: String?
@@ -46,6 +48,8 @@ final class Inbox: ObservableObject {
       if ProcessInfo.processInfo.arguments.contains("--local-demo") {
         useFolders = true
         roots = [URL.documentsDirectory.appending(path: "exchange")]
+        let studio = URL.documentsDirectory.appending(path: "studio")
+        if FileManager.default.fileExists(atPath: studio.path) { roots.append(studio) }
         let marker = URL.documentsDirectory.appending(path: "demo-port")
         if let raw = try? String(contentsOf: marker, encoding: .utf8), let port = UInt16(raw) {
           useFolders = false
@@ -85,16 +89,43 @@ final class Inbox: ObservableObject {
       if useFolders && failed { issues.append("共有先を再登録してください。") }
       if !useFolders && sources.isEmpty { issues.append("接続設定で Mac の MagicDNS URL を入力してください。") }
       let current = sources
+      var catalog: [Post.Project] = []
+      var endpoints: [(URL, Post.Project?)] = []
       for root in current {
+        do {
+          if !root.isFileURL, let entries = try await SyncClient.projects(root) {
+            catalog = entries
+            endpoints = entries.map {
+              (root.appending(path: "projects").appending(component: $0.id), $0)
+            }
+          } else {
+            endpoints.append((root, nil))
+          }
+        } catch {
+          if current == sources { notice = "プロジェクト一覧を更新できません。接続設定を確認してください。" }
+          continue
+        }
+      }
+      if !current.isEmpty && endpoints.isEmpty && catalog.isEmpty { continue }
+      for (root, project) in endpoints {
         do {
           let result = try await exchange.scan(root)
           if result.skipped > 0 { issues.append("読み込み待ちの投稿・返信が \(result.skipped) 件あります。") }
-          for turn in result.turns where seen.insert(turn.id).inserted { next.append(turn) }
+          for turn in result.turns {
+            guard project == nil || project?.id == turn.post.project.id else {
+              throw ExchangeError.conflict
+            }
+          }
+          for turn in result.turns where seen.insert(turn.id).inserted {
+            var post = turn.post
+            if let project { post.project = project }
+            next.append(
+              Turn(
+                root: root, post: post, seen: turn.seen, messages: turn.messages,
+                replyVersion: turn.replyVersion))
+          }
         } catch {
-          issues.append(
-            root.isFileURL
-              ? "共有フォルダを開けません。"
-              : "Mac に接続できません。Tailscale と URL を確認してください。 " + error.localizedDescription)
+          issues.append((project?.name ?? "接続先") + " を更新できません。 " + error.localizedDescription)
           for turn in turns where turn.root == root && seen.insert(turn.id).inserted {
             next.append(turn)
           }
@@ -105,7 +136,15 @@ final class Inbox: ObservableObject {
         continue
       }
       turns = next.sorted { $0.post.created > $1.post.created }
-      timeline = TimelineItem.history(turns)
+      histories = Dictionary(grouping: turns, by: { $0.post.project.id }).mapValues(
+        TimelineItem.history)
+      if catalog.isEmpty {
+        var ids = Set<String>()
+        catalog = turns.compactMap {
+          ids.insert($0.post.project.id).inserted ? $0.post.project : nil
+        }
+      }
+      projects = catalog
       notice = issues.isEmpty ? nil : issues.joined(separator: "\n")
     } while pending
   }
@@ -115,9 +154,9 @@ struct Conversations: View {
   @StateObject private var inbox = Inbox()
   @StateObject private var boards = BoardShelf()
   @State private var showBoard = true
-  @State private var columns: NavigationSplitViewVisibility = .detailOnly
+  @State private var path: [String] = []
+  @State private var opened = false
   @Environment(\.scenePhase) private var phase
-  @State private var selection: String?
   @State private var editor: Picture?
   @State private var sent: String?
   @State private var returnTo: String?
@@ -130,123 +169,140 @@ struct Conversations: View {
     folders = inbox.useFolders
     settings = true
   }
-  private var threads: [TimelineItem] {
-    var keys = Set<String>()
-    return inbox.timeline.reversed().filter { keys.insert($0.turn.post.project.id).inserted }
-  }
-  var body: some View {
-    NavigationSplitView(columnVisibility: $columns) {
-      List(selection: $selection) {
-        if let notice = inbox.notice { Text(notice).foregroundStyle(.orange).font(.callout) }
-        ForEach(threads, id: \.turn.post.project.id) { item in
-          let turn = item.turn
-          VStack(alignment: .leading, spacing: 6) {
-            Text(turn.post.project.name).font(.headline)
-            Text(item.preview).lineLimit(2).font(.subheadline).foregroundStyle(.secondary)
-          }.padding(.vertical, 6).tag(turn.post.project.id)
-        }
-        if threads.isEmpty {
-          Button("接続設定", systemImage: "gearshape") { editConnection() }
-        }
-      }
-      .navigationTitle("会話")
-      .refreshable { await inbox.refresh() }
-      .toolbar {
-        ToolbarItem(placement: .topBarLeading) {
-          Button("接続設定", systemImage: "gearshape") { editConnection() }
-        }
-        ToolbarItem {
-          Button("再読み込み", systemImage: "arrow.clockwise") { Task { await inbox.refresh() } }
-            .disabled(inbox.scanning)
-        }
-      }
-    } detail: {
-      if let selected = threads.first(where: { $0.turn.post.project.id == selection })
-        ?? threads.first
-      {
-        let current = selected.turn
-        let items = inbox.timeline.filter { $0.turn.post.project.id == current.post.project.id }
-        let boardKey = current.root.absoluteString + "/" + current.post.project.id
-        VStack(spacing: 0) {
-          Picker("表示", selection: $showBoard) {
-            Text("ボード").tag(true)
-            Text("会話").tag(false)
-          }.pickerStyle(.segmented).frame(maxWidth: 280).padding(.vertical, 8)
-          if showBoard {
-            BoardView(
-              session: boards.session(for: boardKey), items: items, exchange: inbox.exchange
-            ) {
-              await inbox.refresh()
-            }
-          } else {
-            ScrollViewReader { proxy in
-              ScrollView {
-                LazyVStack(alignment: .leading, spacing: 32) {
-                  ForEach(items) { event in
-                    if let message = event.message {
-                      ReplyCard(
-                        turn: event.turn, message: message, exchange: inbox.exchange,
-                        showPost: {
-                          returnTo = event.id
-                          proxy.scrollTo(event.postID, anchor: .top)
-                        }
-                      ) {
-                        editor = $0
+  @ViewBuilder
+  private func projectDetail(_ id: String) -> some View {
+    let items = inbox.histories[id] ?? []
+    if let current = items.last?.turn {
+      let boardKey = current.root.absoluteString + "/" + current.post.project.id
+      VStack(spacing: 0) {
+        Picker("表示", selection: $showBoard) {
+          Text("ボード").tag(true)
+          Text("会話").tag(false)
+        }.pickerStyle(.segmented).frame(maxWidth: 280).padding(.vertical, 8)
+        if showBoard {
+          BoardView(
+            session: boards.session(for: boardKey), items: items, exchange: inbox.exchange
+          ) {
+            await inbox.refresh()
+          }
+        } else {
+          ScrollViewReader { proxy in
+            ScrollView {
+              LazyVStack(alignment: .leading, spacing: 32) {
+                ForEach(items) { event in
+                  if let message = event.message {
+                    ReplyCard(
+                      turn: event.turn, message: message, exchange: inbox.exchange,
+                      showPost: {
+                        returnTo = event.id
+                        proxy.scrollTo(event.postID, anchor: .top)
                       }
-                    } else {
-                      TurnCard(turn: event.turn, exchange: inbox.exchange) { editor = $0 }
+                    ) {
+                      editor = $0
                     }
-                  }
-                }.padding(28)
-              }
-              .defaultScrollAnchor(items.count == 1 ? .top : .bottom)
-              .toolbar {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                  if let returnTo, items.contains(where: { $0.id == returnTo }) {
-                    Button("返信に戻る", systemImage: "arrow.uturn.forward") {
-                      proxy.scrollTo(returnTo, anchor: .bottom)
-                      self.returnTo = nil
-                    }.accessibilityIdentifier("back-to-reply")
-                  }
-                  if let last = items.last, items.count > 1 {
-                    Button("最新へ", systemImage: "arrow.down.to.line") {
-                      proxy.scrollTo(last.id, anchor: .bottom)
-                      returnTo = nil
-                    }.accessibilityIdentifier("latest-message")
+                  } else {
+                    TurnCard(turn: event.turn, exchange: inbox.exchange) { editor = $0 }
                   }
                 }
-              }
-              .onChange(of: items.map(\.id)) { _, ids in
-                if let sent, ids.contains(sent) {
-                  withAnimation { proxy.scrollTo(sent, anchor: .bottom) }
-                  returnTo = nil
-                  self.sent = nil
+              }.padding(28)
+            }
+            .defaultScrollAnchor(items.count == 1 ? .top : .bottom)
+            .toolbar {
+              ToolbarItemGroup(placement: .topBarTrailing) {
+                if let returnTo, items.contains(where: { $0.id == returnTo }) {
+                  Button("返信に戻る", systemImage: "arrow.uturn.forward") {
+                    proxy.scrollTo(returnTo, anchor: .bottom)
+                    self.returnTo = nil
+                  }.accessibilityIdentifier("back-to-reply")
+                }
+                if let last = items.last, items.count > 1 {
+                  Button("最新へ", systemImage: "arrow.down.to.line") {
+                    proxy.scrollTo(last.id, anchor: .bottom)
+                    returnTo = nil
+                  }.accessibilityIdentifier("latest-message")
                 }
               }
             }
-            .refreshable { await inbox.refresh() }
+            .onChange(of: items.map(\.id)) { _, ids in
+              if let sent, ids.contains(sent) {
+                withAnimation { proxy.scrollTo(sent, anchor: .bottom) }
+                returnTo = nil
+                self.sent = nil
+              }
+            }
+          }
+          .refreshable { await inbox.refresh() }
+        }
+      }
+      .id(boardKey)
+      .onChange(of: current.post.project.id, initial: true) { _, id in
+        showBoard = true
+        sent = nil
+        returnTo = nil
+      }
+      .background(Color(uiColor: .systemGroupedBackground))
+      .navigationTitle(current.post.project.name)
+      .navigationBarTitleDisplayMode(.inline)
+    } else {
+      ContentUnavailableView(
+        "まだ投稿がありません", systemImage: "photo.on.rectangle",
+        description: Text(inbox.notice ?? "画像を投稿するとボードに表示されます。")
+      )
+      .navigationTitle(inbox.projects.first { $0.id == id }?.name ?? "")
+      .navigationBarTitleDisplayMode(.inline)
+    }
+  }
+
+  var body: some View {
+    NavigationStack(path: $path) {
+      ScrollView {
+        LazyVStack(spacing: 18) {
+          if let notice = inbox.notice {
+            Label(notice, systemImage: "wifi.exclamationmark").foregroundStyle(.orange)
+          }
+          ForEach(inbox.projects) { project in
+            NavigationLink(value: project.id) {
+              ProjectTile(
+                project: project, items: inbox.histories[project.id] ?? [], exchange: inbox.exchange
+              )
+            }.buttonStyle(.plain).accessibilityIdentifier("project-" + project.name)
+          }
+        }.padding(24).frame(maxWidth: 900).frame(maxWidth: .infinity)
+      }
+      .background(Color(uiColor: .systemGroupedBackground))
+      .overlay {
+        if inbox.projects.isEmpty {
+          if inbox.scanning {
+            ProgressView()
+          } else {
+            ContentUnavailableView {
+              Label("プロジェクトがありません", systemImage: "folder")
+            } description: {
+              Text("Mac の接続先と登録したプロジェクトを確認してください。")
+            } actions: {
+              Button("接続設定") { editConnection() }.buttonStyle(.borderedProminent)
+            }
           }
         }
-        .id(boardKey)
-        .onChange(of: current.post.project.id, initial: true) { _, id in
-          selection = id
-          returnTo = nil
+      }
+      .navigationTitle("プロジェクト")
+      .refreshable { await inbox.refresh() }
+      .toolbar {
+        ToolbarItemGroup(placement: .topBarTrailing) {
+          Button("再読み込み", systemImage: "arrow.clockwise") { Task { await inbox.refresh() } }
+            .disabled(inbox.scanning)
+          Button("接続設定", systemImage: "gearshape") { editConnection() }
         }
-        .background(Color(uiColor: .systemGroupedBackground))
-        .navigationTitle(current.post.project.name)
-        .navigationBarTitleDisplayMode(.inline)
-      } else {
-        ContentUnavailableView {
-          Label("画像で会話に参加する", systemImage: "pencil.and.scribble")
-        } description: {
-          Text(
-            inbox.notice ?? (inbox.scanning ? "会話を読み込んでいます…" : "エージェントの発言がここに並びます。画像を開いて描き込めます。")
-          )
-        } actions: {
-          Button("接続設定") {
-            editConnection()
-          }.buttonStyle(.borderedProminent)
+      }
+      .onChange(of: inbox.projects.map(\.id)) { _, ids in
+        if let id = path.first, !ids.contains(id) { path = [] }
+        if !opened, !ids.isEmpty {
+          opened = true
+          if ids.count == 1 { path = ids }
         }
+      }
+      .navigationDestination(for: String.self) { projectID in
+        projectDetail(projectID)
       }
     }
     .tint(.indigo)
@@ -333,6 +389,8 @@ struct TurnCard: View {
           Text(turn.post.title).lineLimit(1).foregroundStyle(.secondary)
         }
       }
+      Label(turn.post.projectLabel, systemImage: "arrow.triangle.branch")
+        .font(.subheadline.weight(.medium)).foregroundStyle(.indigo).textSelection(.enabled)
       Text(turn.post.message).font(.title3)
       if !turn.post.images.isEmpty {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -373,6 +431,8 @@ struct ReplyCard: View {
             Text(time, format: .dateTime.month().day().hour().minute()).font(.subheadline)
           }
         }.foregroundStyle(.indigo)
+        Label(turn.post.projectLabel, systemImage: "arrow.triangle.branch")
+          .font(.subheadline.weight(.medium)).foregroundStyle(.indigo)
         Button(action: showPost) {
           Label(
             turn.post.speaker + " · " + turn.post.message, systemImage: "arrowshape.turn.up.left"

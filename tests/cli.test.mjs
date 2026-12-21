@@ -534,3 +534,30 @@ test("warm pull finds nested late receipts and same-size overwrites with restore
   fs.writeFileSync(cache, "{");
   assert.deepEqual(ok("pull").new_replies, []);
 });
+
+test("push records the actual Git branch and older manifests still open", (t) => {
+  const { start, git, ok, file } = fixture(t, true);
+  const first = start();
+  const meta = JSON.parse(fs.readFileSync(join(first.path, "round.json")));
+  assert.equal(meta.branch, "main");
+  assert.equal(first.event.branch, "main");
+  const local = file(
+    ".feedback",
+    "sessions",
+    meta.session,
+    "rounds",
+    meta.round,
+    "manifest.json",
+  );
+  const old = JSON.parse(fs.readFileSync(local));
+  delete old.branch;
+  fs.writeFileSync(local, JSON.stringify(old));
+  git("switch", "-q", "--orphan", "feature/compact");
+  ok("push", "1-home.png");
+  const history = ok("pull").conversations[0];
+  assert.deepEqual(
+    history.timeline.map((e) => e.branch),
+    ["main", "feature/compact"],
+  );
+  assert.equal(fixture(t).start().event.branch, "");
+});

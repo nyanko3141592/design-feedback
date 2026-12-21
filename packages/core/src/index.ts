@@ -3,7 +3,7 @@ import { basename, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { check, directory, hash, png, read, stat, write } from "./files.js";
-import { type Context, revision, session, roundPath } from "./project.js";
+import { type Context, git, revision, session, roundPath } from "./project.js";
 import {
   type Image,
   type Manifest,
@@ -154,7 +154,12 @@ export async function push(s: Context, files: string[], opts: Push = {}) {
       : collect(files, opts, reference);
     const author = line(opts.author ?? "エージェント");
     check(author.length <= 80, "表示名は80文字以内にしてください。");
+    const branch =
+      rev === "local"
+        ? ""
+        : git(s.root, "branch", "--show-current").toString().trimEnd();
     const m: Manifest = {
+      branch,
       author,
       round,
       session: s.id,
@@ -205,6 +210,7 @@ export async function push(s: Context, files: string[], opts: Push = {}) {
     }
     write(join(exchange, "round.json"), {
       schema: 1,
+      branch,
       author,
       project: { id: s.projectId, name: s.project },
       session: s.id,

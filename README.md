@@ -57,6 +57,12 @@ DEVELOPMENT_TEAM="<Team ID>" scripts/build-ipad.sh
 
 The [sync API](apps/server/README.md) runs at user login. Serve exposes it inside the tailnet only. The signed app defaults to the build Mac’s MagicDNS URL. Change it under **接続設定**. Follow [setup](docs/SETUP.md) for installation, verification and recovery.
 
+### Multiple projects
+
+[See the six iPad screenshots](docs/ux/v0.4.0/README.md) from project selection through a handwritten reply.
+
+Pass a [local project registry](docs/SETUP.md) to `scripts/install-server.sh` to expose selected projects through the same URL. Select a project on iPad to open its board or timeline. New posts include the current Git branch, also returned by `pull --json`. The first registration stays available to older clients. Only register projects that all authorized clients may access.
+
 ### Optional folder connections
 
 Use `node "$CLI" init --sharing` for local diagnostics. Choose **フォルダ** in the connection settings to use a writable document provider.
@@ -103,6 +109,6 @@ pnpm --silent design-feedback --help
 - [Core](packages/core/) owns sessions, snapshots, and the exchange format.
 - [CLI](packages/cli/) exposes the agent workflow.
 - [Features](docs/FEATURES.md) and [design](docs/DESIGN.md) describe the file contract and native iPad experience.
-- `apps/ipad` contains the native SwiftUI client. `apps/server` serves one exchange folder. `apps/web` is reserved for future use.
+- `apps/ipad` contains the native SwiftUI client. `apps/server` serves registered exchange folders. `apps/web` is reserved for future use.
 
 [MIT](LICENSE)

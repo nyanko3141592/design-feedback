@@ -22,7 +22,7 @@ const app = new Command()
   .helpOption("-h, --help", "使い方を表示")
   .helpCommand("help [command]", "コマンドの使い方を表示")
   .name("design-feedback")
-  .version("0.2.1")
+  .version("0.4.0")
   .description(
     "会話に入り込んで、画像でフィードバックする。投稿後も作業を続けられます。",
   )

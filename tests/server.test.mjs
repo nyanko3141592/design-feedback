@@ -189,3 +189,57 @@ test("streaming upload accepts escaped slashes and metadata last, cleans up brok
     pngData,
   );
 });
+
+test("registered roots isolate posts and replies, with a stable default for old clients", async (t) => {
+  const a = await fixture(t),
+    b = await fixture(t);
+  const identify = (f) =>
+    JSON.parse(fs.readFileSync(join(f.root, ".feedback/project.json")));
+  const first = identify(a),
+    second = identify(b);
+  const config = join(a.root, "projects.json");
+  const register = (projects) =>
+    fs.writeFileSync(config, JSON.stringify({ projects }));
+  register([{ root: a.root }, { root: a.root }]);
+  assert.equal(spawnSync(binary, [config, "check"]).status, 1);
+  register([{ root: a.root }, { root: b.root, name: "Second" }]);
+  const server = spawn(binary, [config, "0"], {
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  t.after(() => server.kill());
+  const [line] = await once(server.stdout, "data");
+  const get = (path, opts) =>
+    fetch("http://127.0.0.1:" + Number(line) + path, opts);
+  const catalog = await (await get("/v1/projects")).json();
+  assert.deepEqual(catalog.projects, [
+    { id: first.id, name: first.name },
+    { id: second.id, name: "Second" },
+  ]);
+  assert(!JSON.stringify(catalog).includes(a.root));
+  const prefix = "/projects/" + second.id;
+  assert.equal(
+    (await get("/projects/" + randomUUID() + "/v1/timeline")).status,
+    404,
+  );
+  assert.equal((await get(b.route)).status, 404);
+  assert.equal((await get(prefix + a.route)).status, 404);
+  const reply = {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(b.payload()),
+  };
+  assert.equal(
+    (await get("/projects/" + first.id + b.route + "/messages", reply)).status,
+    404,
+  );
+  assert.equal((await get(prefix + b.route + "/messages", reply)).status, 201);
+  assert.equal(a.run("pull").new_replies.length, 0);
+  assert.equal(b.run("pull").new_replies.length, 1);
+  fs.cpSync(a.path, join(b.exchange, a.route.split("/")[3], "r001"), {
+    recursive: true,
+  });
+  const feed = await (await get(prefix + "/v1/timeline")).json();
+  assert.equal(feed.skipped, 1);
+  assert.equal(feed.turns.length, 1);
+  assert.equal(feed.turns[0].post.project.id, second.id);
+});

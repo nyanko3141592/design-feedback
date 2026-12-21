@@ -67,6 +67,20 @@ struct SyncClient {
     return data
   }
 
+  static func projects(_ root: URL) async throws -> [Post.Project]? {
+    struct Catalog: Decodable { let projects: [Post.Project] }
+    do {
+      let data = try await request(root.appending(path: "v1/projects"))
+      let projects = try JSONDecoder().decode(Catalog.self, from: data).projects
+      guard projects.allSatisfy({ UUID(uuidString: $0.id) != nil }),
+        Set(projects.map(\.id)).count == projects.count
+      else { throw ExchangeError.invalid }
+      return projects
+    } catch let error as SyncError where error.code == 404 {
+      return nil  // The original one-project server has no catalog.
+    }
+  }
+
   static func scan(_ root: URL) async throws -> (turns: [Turn], skipped: Int) {
     let data = try await request(root.appending(path: "v1/timeline"))
     let feed = try JSONDecoder().decode(Feed.self, from: data)

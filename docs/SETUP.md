@@ -1,4 +1,4 @@
-# Mac と iPad のセットアップ — v0.3.0
+# Mac と iPad のセットアップ — v0.4.0
 
 [会話の設計](DESIGN.md) · [機能と試験条件](FEATURES.md) · [iPad アプリ](../apps/ipad/README.md)
 
@@ -25,7 +25,7 @@ PROJECT="$HOME/DesignFeedbackDemo"
 
 ### macOS でのメモリ計測
 
-`pnpm test` の後で `python3 scripts/bench-sync.py` を実行する。ベンチマークは一時フォルダと loopback の空きポートを使い、実際の交換先や Serve 設定を変更しない。1206×2622 の疑似乱数 PNG を GET・POST し、`ps` でサーバー単体の RSS をサンプリングする。続いて 256×256 の PNG 付き投稿を1,000件複製し、`/usr/bin/time -l` で `pull --json` の初回と再実行5回の中央値を計測する。出力は秒と MiB。v0.2.0 と比較するときは旧版を別フォルダに展開し、依存導入・ビルド後にそこから `python3 /path/to/v0.3.0/scripts/bench-sync.py node apps/server/server.mjs` を実行する。
+`pnpm test` の後で `python3 scripts/bench-sync.py` を実行する。ベンチマークは一時フォルダと loopback の空きポートを使い、実際の交換先や Serve 設定を変更しない。1206×2622 の疑似乱数 PNG を GET・POST し、`ps` でサーバー単体の RSS をサンプリングする。続いて 256×256 の PNG 付き投稿を1,000件複製し、`/usr/bin/time -l` で `pull --json` の初回と再実行5回の中央値を計測する。出力は秒と MiB。v0.2.0 と比較するときは旧版を別フォルダに展開し、依存導入・ビルド後にそこから `python3 /path/to/v0.4.0/scripts/bench-sync.py node apps/server/server.mjs` を実行する。
 
 ### シミュレータでの自動往復
 
@@ -35,7 +35,7 @@ macOS、Xcode、XcodeGen、iOS 26.4 Simulator ランタイムを使用する。�
 scripts/demo-ipad.sh
 ```
 
-専用の一時 iPad を作り、架空の会話を Debug アプリに渡す。ボード上の2枚の下に別々の線を描いてまとめて送り、会話の単一画像でも送信する。pull 後に2件の返信先・画像下部の赤い描線・元の青いボタン位置、個別返信1件を検査する。既定は一時的な localhost API 経由。代替のフォルダ経由は `DF_DEMO_MODE=folder scripts/demo-ipad.sh` で試せる。Mac で `pull` を2回行い、画素差、寸法、返信先、重複なしを検査する。成功時は `PASS · CLI → iPad Simulator → PencilKit → CLI` を表示する。試験用端末だけを終了・削除し、ログと画像は表示された一時フォルダに残す。既存のシミュレータや実機にはインストールしない。実機の Apple Pencil 操作は手順5で行う。
+専用の一時 iPad を作り、架空の会話を Debug アプリに渡す。Design Feedback Demo と Fieldnotes を切り替え、main と feature/compact の投稿を比較し、後者に返信する。実際の6画面をテスト結果から書き出し、保存先を Screenshots 行に出力する。続いてデモのボード上の2枚の下に別々の線を描いてまとめて送り、会話の単一画像でも送信する。pull 後に2件の返信先・画像下部の赤い描線・元の青いボタン位置、個別返信1件を検査する。既定は一時的な localhost API 経由。代替のフォルダ経由は `DF_DEMO_MODE=folder scripts/demo-ipad.sh` で試せる。Mac で `pull` を2回行い、画素差、寸法、返信先、重複なしを検査する。成功時は `PASS · CLI → iPad Simulator → PencilKit → CLI` を表示する。試験用端末だけを終了・削除し、ログと画像は表示された一時フォルダに残す。既存のシミュレータや実機にはインストールしない。実機の Apple Pencil 操作は手順5で行う。
 
 ## 2. 対象プロジェクトと共有境界
 
@@ -68,11 +68,34 @@ tailscale serve status --json
 
 [Serve の --bg](https://tailscale.com/docs/reference/tailscale-cli/serve) で端末・Tailscale 再起動後も設定を維持する。8787 の HTTP 転送先が上記 loopback で、Foreground や AllowFunnel に対象設定がないことを確認する。Funnel は有効化しない。HTTP は tailnet の WireGuard 経由で使い、HTTPS 証明書は不要。
 
-**更新と復帰**　スクリプトは Go 標準ライブラリだけで同期 API をビルドし、単体バイナリを `~/Library/Application Support/DesignFeedback/` にコピーし、ユーザの LaunchAgent を登録する。起動はログイン後で、プロセス終了時は KeepAlive が再起動する。開発ボリュームの再マウントは不要。VM 移動時はホーム、交換先の絶対パス、Tailscale の端末状態を維持する。移動後は上記の状態表示と2つの GET を再確認する。更新やパス変更時はインストールを再実行する。既存のサービス1件が新しい交換先に切り替わる。端末を作り直した場合は Serve を再設定し、アプリの URL も合わせる。
+**更新と復帰**　スクリプトは Go 標準ライブラリだけで同期 API をビルドし、単体バイナリを `~/Library/Application Support/DesignFeedback/` にコピーし、ユーザの LaunchAgent を登録する。起動はログイン後で、プロセス終了時は KeepAlive が再起動する。開発ボリュームの再マウントは不要。VM 移動時はホーム、交換先の絶対パス、Tailscale の端末状態を維持する。移動後は上記の状態表示と2つの GET を再確認する。更新やパス変更時はインストールを再実行する。単一フォルダ指定で再実行すると複数登録からその1件に切り替わる。端末を作り直した場合は Serve を再設定し、アプリの URL も合わせる。
 
 **デモ専用の疎通試験**　手順1のデモを配信している場合のみ `node scripts/check-sync.mjs "$HOME/DesignFeedbackDemo" "http://$HOST:8787"` を実行する。投稿と赤丸付きの返信を1件ずつ追加し、同じ返信の再送と pull 2回で新着が1件、0件となることを確認する。デモの未取込返信も取り込むため、本人の送信前に行う。
 
 **停止**　この用途の転送だけを `tailscale serve --http=8787 off` で解除し、`launchctl bootout "gui/$(id -u)/org.design-feedback.sync"` を実行する。次のログインからも停止するには `~/Library/LaunchAgents/org.design-feedback.sync.plist` を退避する。会話データはそのまま残る。
+
+### 複数プロジェクトを登録する
+
+各プロジェクトで `init --yes` を済ませる。初期表示名はフォルダ名で、初期化時に `--name` を指定できる。次の例にならい `~/Library/Application Support/DesignFeedback/projects.json` に登録する。`root` はプロジェクトルートの絶対パス。`name` は任意の表示名で、元の投稿ファイルは書き換えない。設定は Mac 内だけに置く。
+
+```json
+{
+  "projects": [
+    { "root": "/absolute/path/to/DesignFeedbackDemo" },
+    { "root": "/absolute/path/to/DesignFeedbackStudio", "name": "Fieldnotes" }
+  ]
+}
+```
+
+```sh
+cfg="$HOME/Library/Application Support/DesignFeedback/projects.json"
+scripts/install-server.sh "$cfg"
+curl --noproxy '*' -fsS http://127.0.0.1:47831/v1/projects
+```
+
+設定変更後は同じコマンドで再登録する。交換先が存在しない場合や ID の重複は、既存サービスを停止する前に検出する。移行時は従来の交換先を先頭にする。すべての登録先で Serve のアクセス範囲を共有するため、接続端末に見せてよいプロジェクトだけを登録する。新規投稿のブランチ名も共有情報になる。
+
+iPad は一覧からプロジェクトを選ぶ。上部の戻るボタンで一覧に戻り、別のプロジェクトを開く。1件だけなら最初からボードが開く。旧サーバーへの接続時は従来の一覧取得に戻る。
 
 ### 代替 A　SMB
 

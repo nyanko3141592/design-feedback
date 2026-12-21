@@ -12,7 +12,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -61,10 +60,11 @@ type entry struct {
 }
 
 type service struct {
-	root     *os.Root
-	publish  sync.Mutex
-	uploads  chan struct{}
-	requests *log.Logger
+	projectID string
+	root      *os.Root
+	publish   sync.Mutex
+	uploads   chan struct{}
+	requests  *log.Logger
 }
 
 func (s *service) dir(name string) bool {
@@ -131,7 +131,7 @@ func (s *service) readPost(session, round string) (post, json.RawMessage, int) {
 	if e != nil {
 		return p, nil, 404
 	}
-	if json.Unmarshal(data, &p) != nil || p.Schema != 1 || p.Session != session || p.Round != round || p.Token == "" || p.Project.ID == "" || p.Images == nil {
+	if json.Unmarshal(data, &p) != nil || p.Schema != 1 || p.Session != session || p.Round != round || p.Token == "" || p.Project.ID == "" || (s.projectID != "" && p.Project.ID != s.projectID) || p.Images == nil {
 		return p, nil, 409
 	}
 	for _, i := range p.Images {
@@ -355,26 +355,18 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func main() {
 	if len(os.Args) < 2 || len(os.Args) > 3 {
-		log.Fatal("usage: sync-server <project>/.feedback/exchange [port]")
+		log.Fatal("usage: sync-server <projects.json | .feedback/exchange> [port]")
 	}
-	path := filepath.Clean(os.Args[1])
-	for _, name := range []string{path, filepath.Dir(path)} {
-		st, e := os.Lstat(name)
-		if e != nil || !st.IsDir() {
-			log.Fatal("expected a local exchange directory")
-		}
+	reg, err := loadRegistry(os.Args[1])
+	if err != nil {
+		log.Fatal(err)
 	}
-	if filepath.Base(path) != "exchange" || filepath.Base(filepath.Dir(path)) != ".feedback" {
-		log.Fatal("expected .feedback/exchange")
-	}
-	root, e := os.OpenRoot(path)
-	if e != nil {
-		log.Fatal(e)
-	}
-	defer root.Close()
 	port := "47831"
 	if len(os.Args) == 3 {
 		port = os.Args[2]
+	}
+	if port == "check" {
+		return
 	}
 	ln, e := net.Listen("tcp4", "127.0.0.1:"+port)
 	if e != nil {
@@ -386,12 +378,12 @@ func main() {
 		fmt.Println(ln.Addr().(*net.TCPAddr).Port)
 		output = os.Stderr
 	}
+	logger := log.New(output, "", log.LstdFlags)
+	for _, s := range reg.services {
+		s.requests = logger
+	}
 	srv := http.Server{
-		Handler: &service{
-			root:     root,
-			uploads:  make(chan struct{}, 2),
-			requests: log.New(output, "", log.LstdFlags),
-		},
+		Handler:           reg,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       60 * time.Second,
 		IdleTimeout:       30 * time.Second,

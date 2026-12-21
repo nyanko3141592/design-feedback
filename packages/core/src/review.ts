@@ -27,6 +27,7 @@ export interface Image {
   change: "追加" | "変更" | "同一";
 }
 export interface Manifest {
+  branch?: string;
   author?: string;
   round: string;
   session: string;
@@ -553,7 +554,7 @@ export function conversation(s: Context, results: Reply[]) {
       : [];
     return {
       session: s.id,
-      branch: s.branch,
+      branch: m.branch ?? s.branch,
       author: m.author ?? "エージェント",
       round: m.round,
       title: m.title,
@@ -578,12 +579,16 @@ export function conversation(s: Context, results: Reply[]) {
 
 type Turn = ReturnType<typeof conversation>["turns"][number];
 export function agentMessage(
-  turn: Pick<Turn, "session" | "round" | "message" | "created" | "author"> & {
-    images: { id: string; original: string; caption: string }[];
-  },
+  turn: { branch?: string } & Pick<
+    Turn,
+    "session" | "round" | "message" | "created" | "author"
+  > & {
+      images: { id: string; original: string; caption: string }[];
+    },
 ) {
   return {
     id: turn.session + "/" + turn.round,
+    branch: turn.branch,
     session: turn.session,
     round: turn.round,
     created: turn.created,
@@ -617,6 +622,7 @@ function humanMessage(turn: Turn, reply: Turn["replies"][number]) {
   const text = reply.screens.flatMap((i) => i.comments).join("\n");
   return {
     id: reply.id,
+    branch: turn.branch,
     role: "human" as const,
     author: "あなた",
     kind: images.length ? "image" : text ? "text" : "audio",

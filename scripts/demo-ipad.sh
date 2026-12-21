@@ -6,12 +6,22 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/design-feedback-ui.XXXXXX")
 root="$tmp/demo"
 node scripts/demo.mjs "$root"
 echo "Demo directory: $tmp"
+studio="$tmp/studio"
+scripts/demo-studio.sh "$studio"
+python3 - "$tmp/projects.json" "$root" "$studio" <<'PYTHON'
+import json,sys
+with open(sys.argv[1],"w") as f:
+    json.dump({"projects":[{"root":root} for root in sys.argv[2:]]},f)
+PYTHON
 cd apps/ipad
 xcodegen generate
 device=$(xcrun simctl create "Design Feedback Demo" com.apple.CoreSimulator.SimDeviceType.iPad-Air-11-inch-M2 "${IOS_RUNTIME:-com.apple.CoreSimulator.SimRuntime.iOS-26-4}")
 server_pid=""
 cleanup() {
-  if [[ -n "$server_pid" ]]; then kill "$server_pid" 2>/dev/null || true; fi
+  if [[ -n "$server_pid" ]]; then
+    kill "$server_pid" 2>/dev/null || true
+    wait "$server_pid" 2>/dev/null || true
+  fi
   xcrun simctl shutdown "$device" >/dev/null 2>&1 || true
   xcrun simctl delete "$device"
 }
@@ -26,22 +36,35 @@ bundle=com.nyanko3141592.DesignFeedback
 xcrun simctl install "$device" "$tmp/build/Build/Products/Debug-iphonesimulator/DesignFeedback.app"
 documents() { xcrun simctl get_app_container "$device" "$bundle" data; }
 if [[ "${DF_DEMO_MODE:-http}" == folder ]]; then
+  cp -R "$studio/.feedback/exchange" "$(documents)/Documents/studio"
   cp -R "$root/.feedback/exchange" "$(documents)/Documents/exchange"
 else
   cd "$base"
   (cd apps/server && go build -trimpath -o dist/sync-server .)
-  apps/server/dist/sync-server "$root/.feedback/exchange" 0 >"$tmp/port" &
+  apps/server/dist/sync-server "$tmp/projects.json" 0 >"$tmp/port" &
   server_pid=$!
   cd apps/ipad
   for i in {1..50}; do [[ -s "$tmp/port" ]] && break; sleep 0.1; done
   printf "%s" "$(cat "$tmp/port")" >"$(documents)/Documents/demo-port"
 fi
-"${build[@]}" test-without-building
+"${build[@]}" test-without-building -resultBundlePath "$tmp/Run.xcresult"
+xcrun xcresulttool export attachments --path "$tmp/Run.xcresult" --output-path "$tmp/shots"
+python3 - "$tmp/shots" <<'PYTHON'
+import json, pathlib, sys
+out = pathlib.Path(sys.argv[1])
+for run in json.loads((out / "manifest.json").read_text()):
+    for attachment in run["attachments"]:
+        name = attachment["suggestedHumanReadableName"].split("_")[0]
+        if name[:2].isdigit():
+            (out / attachment["exportedFileName"]).rename(out / (name + ".png"))
+PYTHON
+echo "Screenshots: $tmp/shots"
 if [[ -z "$server_pid" ]]; then
+  cp -R "$(documents)/Documents/studio/" "$studio/.feedback/exchange/"
   cp -R "$(documents)/Documents/exchange/" "$root/.feedback/exchange/"
 fi
 cd "$base"
-node --input-type=module - "$root" <<'JS'
+node --input-type=module - "$root" "$studio" <<'JS'
 import assert from "node:assert/strict";
 import {execFileSync} from "node:child_process";
 import {readFileSync} from "node:fs";
@@ -50,6 +73,13 @@ import {PNG} from "pngjs";
 const root = process.argv[2];
 const pull = () => JSON.parse(execFileSync(process.execPath,
   ["packages/cli/dist/index.js", "-C", root, "pull", "--json"], {encoding:"utf8"}));
+const other = JSON.parse(execFileSync(process.execPath,
+  ["packages/cli/dist/index.js", "-C", process.argv[3], "pull", "--json"], {encoding:"utf8"}));
+assert.equal(other.new_replies.length,1);
+const events=other.conversations[0].timeline;
+assert.deepEqual(events.map(e=>e.branch),["main","feature/compact","feature/compact"]);
+assert.equal(events[2].reply_to,events[1].id);
+console.log("Project isolation verified · Fieldnotes / feature/compact");
 const first = pull();
 const history = first.conversations[0].timeline;
 const images = history.filter(e => first.new_replies.includes(e.id));
