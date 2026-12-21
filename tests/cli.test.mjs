@@ -561,3 +561,84 @@ test("push records the actual Git branch and older manifests still open", (t) =>
   );
   assert.equal(fixture(t).start().event.branch, "");
 });
+
+test("diagram is scoped to one post and round-trips through pull", (t) => {
+  const { init, file, put, ok, run } = fixture(t, true);
+  init();
+  const files = ["1-home.png", "2-detail.png"];
+  files.forEach((name, i) => put(name, i));
+  const push = (...args) =>
+    run("push", ...files, "--diagram", "edges.json", ...args);
+  const edge = { from: "home", to: "detail", label: "詳細へ" };
+  for (const edges of [
+    [],
+    [edge, edge],
+    [null],
+    [{ ...edge, to: "missing" }],
+    [{ ...edge, to: "home" }],
+    [{ ...edge, label: "a\nb" }],
+  ]) {
+    fs.writeFileSync(file("edges.json"), JSON.stringify({ edges }));
+    assert.equal(push().code, 1);
+  }
+  const diagram = { edges: [edge, { from: "detail", to: "home" }] };
+  fs.writeFileSync(file("edges.json"), JSON.stringify(diagram));
+  const first = ok("push", ...files, "--diagram", "edges.json");
+  assert.equal(first.manifest.round, "r001");
+  assert.deepEqual(first.event.diagram, diagram);
+  assert.deepEqual(
+    JSON.parse(fs.readFileSync(join(first.path, "round.json"))).diagram,
+    diagram,
+  );
+  const second = ok("push", ...files);
+  assert(!("diagram" in second.event));
+  const timeline = ok("pull").conversations[0].timeline;
+  assert.deepEqual(timeline[0].diagram, diagram);
+  assert(!("diagram" in timeline[1]));
+});
+
+test("free-form input needs only image names and IDs and preserves optional context", (t) => {
+  const { file, init, put, ok, run } = fixture(t, true);
+  init();
+  put("Red icon.png", 1);
+  put("青.png", 2);
+  const images = [
+    { id: "red", name: "Red icon.png" },
+    { id: "青", name: "青.png" },
+  ];
+  const post = (spec) => {
+    fs.writeFileSync(file("post.json"), JSON.stringify(spec));
+    return ok("push", "--format", "post.json");
+  };
+  const basic = post({ images });
+  assert.deepEqual(
+    basic.event.images.map((i) => i.screen),
+    ["red", "青"],
+  );
+  assert(!("groups" in basic.event));
+  const next = post({
+    images: [{ ...images[0], version: 8, label: "A" }, images[1]],
+    groups: [{ members: ["red", "青"], layout: "grid", future: true }],
+    diagram: { edges: [{ from: "red", to: "青" }] },
+    unknown: { type: "arbitrary" },
+    text: "line one\nline two",
+    author: "Agent",
+  });
+  const shared = JSON.parse(fs.readFileSync(join(next.path, "round.json")));
+  assert.equal(shared.images[0].version, 8);
+  assert.equal(shared.images[0].caption, "A");
+  assert.equal(shared.groups[0].layout, "grid");
+  assert.equal(shared.message, "line one\nline two");
+  assert(!("unknown" in shared));
+  const timeline = ok("pull").conversations[0].timeline;
+  assert.equal(timeline[1].images[0].version, 8);
+  assert.deepEqual(timeline[1].groups[0].members, ["red", "青"]);
+  assert.equal(timeline[1].diagram.edges[0].to, "青");
+  for (const invalid of [
+    [images[0], images[0]],
+    [{ id: "x", name: "../Red icon.png" }],
+  ]) {
+    fs.writeFileSync(file("post.json"), JSON.stringify({ images: invalid }));
+    assert.equal(run("push", "--format", "post.json").code, 1);
+  }
+});

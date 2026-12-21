@@ -1,3 +1,4 @@
+import { input, type Asset } from "./format.js";
 import * as fs from "node:fs";
 import { basename, join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -5,6 +6,7 @@ import { execFileSync } from "node:child_process";
 import { check, directory, hash, png, read, stat, write } from "./files.js";
 import { type Context, git, revision, session, roundPath } from "./project.js";
 import {
+  type Diagram,
   type Image,
   type Manifest,
   manifest,
@@ -22,6 +24,8 @@ export {
 export { projectRoot, check } from "./files.js";
 
 interface Push {
+  format?: string;
+  diagram?: string;
   author?: string;
   markers?: boolean;
   title?: string;
@@ -38,7 +42,54 @@ function line(value: string) {
   );
   return value.trim();
 }
-function collect(files: string[], opts: Push, prev?: Manifest) {
+function readDiagram(path: string, images: Image[]): Diagram {
+  const data = read(path, 64 * 1024);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(data.toString("utf8"));
+  } catch {
+    throw new Error("--diagram の JSON を読み取れません。");
+  }
+  return diagramData(parsed, images);
+}
+function diagramData(parsed: unknown, images: Image[]): Diagram {
+  const edges = (parsed as { edges?: unknown } | null)?.edges;
+  check(
+    Array.isArray(edges) && edges.length > 0 && edges.length <= 64,
+    "--diagram の edges には接続を1〜64件指定してください。",
+  );
+  const ids = new Set(images.map((i) => i.id));
+  const seen = new Set<string>();
+  return {
+    edges: edges.map((edge, i) => {
+      const { from, to, label } = edge ?? {};
+      check(
+        ids.has(from) && ids.has(to) && from !== to,
+        `接続 ${i + 1} の from と to に今回の異なる画像IDを指定してください。`,
+      );
+      check(
+        label === undefined ||
+          (typeof label === "string" && [...label].length <= 40),
+        "接続ラベルは40文字以内の1行にしてください。",
+      );
+      const item = {
+        from,
+        to,
+        ...(label === undefined ? {} : { label: line(label) }),
+      };
+      const key = JSON.stringify(item);
+      check(!seen.has(key), "同じ接続が重複しています。");
+      seen.add(key);
+      return item;
+    }),
+  };
+}
+function collect(
+  files: string[],
+  opts: Push,
+  prev?: Manifest,
+  assets?: Asset[],
+) {
   check(
     files.length,
     "番号付きの PNG を1枚以上指定してください。例: 1-home.png",
@@ -57,25 +108,27 @@ function collect(files: string[], opts: Push, prev?: Manifest) {
   let total = 0;
   const images: Image[] = [];
   const data = new Map<string, Buffer>();
-  for (const file of files) {
-    const name = basename(file);
+  for (const [index, file] of files.entries()) {
+    const asset = assets?.[index];
+    const name = asset?.name ?? basename(file);
     const match = /^[1-9]\d*[a-z]?-([a-z0-9][a-z0-9_-]*)\.png$/.exec(name);
     check(
       match && !name.endsWith("_annotated.png"),
       "番号付き PNG を指定してください。例: 2b-login-retry.png → " + name,
     );
-    const id = match[1]!;
-    check(!images.some((i) => i.id === id), "画面 ID が重複しています: " + id);
+    const id = asset?.id ?? match[1]!;
+    check(!images.some((i) => i.id === id), "画像 ID が重複しています: " + id);
     const old = prev?.images.find((img) => img.id === id);
     const bytes = read(file),
       digest = hash(bytes);
     total += bytes.length;
     check(total <= 60 * 1024 * 1024, "原本の合計は60 MiB以内にしてください。");
-    const caption = captions.get(name) ?? old?.caption ?? id;
+    const caption = captions.get(name) ?? asset?.caption ?? old?.caption ?? id;
     captions.delete(name);
     data.set(name, bytes);
     images.push({
       id,
+      ...(asset?.version ? { version: asset.version } : {}),
       name,
       caption,
       hash: digest,
@@ -90,14 +143,14 @@ function collect(files: string[], opts: Push, prev?: Manifest) {
     "説明の対象画像がありません: " + [...captions.keys()].join(", "),
   );
   for (const expected of opts.expect ?? [])
-    check(data.has(expected), "撮影不足: " + expected);
+    check(data.has(expected), "指定された画像がありません: " + expected);
   const removed =
     prev?.images
       .filter((img) => !images.some((i) => i.id === img.id))
       .map((i) => i.name) ?? [];
   for (const name of removed)
     check(
-      opts.drop?.includes(name),
+      assets || opts.drop?.includes(name),
       "前回の画像が不足しています: " + name + "。意図した削除は --drop " + name,
     );
   for (const name of opts.drop ?? [])
@@ -116,6 +169,14 @@ export async function push(s: Context, files: string[], opts: Push = {}) {
   const rev = revision(s.root);
   const temp = fs.mkdtempSync(join(s.folder, ".capture-"));
   try {
+    const spec = opts.format !== undefined ? input(opts.format) : undefined;
+    if (spec) {
+      check(
+        !files.length && !opts.capture,
+        "--format と入力画像・--capture は同時に指定できません。",
+      );
+      files = spec.assets.map((a) => a.path);
+    }
     if (opts.capture) {
       check(!files.length, "--capture と入力画像は同時に指定できません。");
       execFileSync(opts.capture, [], {
@@ -151,21 +212,30 @@ export async function push(s: Context, files: string[], opts: Push = {}) {
           removed: [] as string[],
           data: new Map<string, Buffer>(),
         }
-      : collect(files, opts, reference);
-    const author = line(opts.author ?? "エージェント");
+      : collect(files, opts, reference, spec?.assets);
+    const author = line(opts.author ?? spec?.author ?? "エージェント");
     check(author.length <= 80, "表示名は80文字以内にしてください。");
     const branch =
-      rev === "local"
+      spec?.branch ??
+      (rev === "local"
         ? ""
-        : git(s.root, "branch", "--show-current").toString().trimEnd();
+        : git(s.root, "branch", "--show-current").toString().trimEnd());
     const m: Manifest = {
+      ...(opts.diagram !== undefined
+        ? { diagram: readDiagram(opts.diagram, images) }
+        : spec?.diagram
+          ? { diagram: diagramData(spec.diagram, images) }
+          : {}),
+      ...(spec?.groups ? { groups: spec.groups } : {}),
       branch,
       author,
       round,
       session: s.id,
       revision: rev,
-      title: line(opts.title ?? previous?.title ?? s.target),
-      message: line(opts.message ?? "画面を更新しました"),
+      title: line(opts.title ?? spec?.title ?? previous?.title ?? s.target),
+      message: opts.message
+        ? line(opts.message)
+        : (spec?.message ?? "画像を投稿しました"),
       images,
       removed,
       token: randomUUID(),
@@ -193,7 +263,7 @@ export async function push(s: Context, files: string[], opts: Push = {}) {
       ...(textOnly
         ? []
         : [
-            "iPad で画面に描き込み、画像メッセージとして会話に参加できます。",
+            "iPad で画像に描き込み、画像メッセージとして会話に参加できます。",
             "返信は任意です。画像と同じ名前の .txt や .m4a も添えられます。",
           ]),
     ];
@@ -210,6 +280,8 @@ export async function push(s: Context, files: string[], opts: Push = {}) {
     }
     write(join(exchange, "round.json"), {
       schema: 1,
+      ...(m.groups ? { groups: m.groups } : {}),
+      ...(m.diagram ? { diagram: m.diagram } : {}),
       branch,
       author,
       project: { id: s.projectId, name: s.project },
@@ -221,7 +293,8 @@ export async function push(s: Context, files: string[], opts: Push = {}) {
       token: m.token,
       removed,
       images: images.map(
-        ({ id, name, caption, width, height, hash, change }) => ({
+        ({ id, name, caption, width, height, hash, change, version }) => ({
+          ...(version ? { version } : {}),
           id,
           name,
           caption,
@@ -235,7 +308,7 @@ export async function push(s: Context, files: string[], opts: Push = {}) {
     write(join(bundle, "manifest.json"), m);
     check(
       revision(s.root) === rev && session(s.root, s.target).id === s.id,
-      "撮影中に対象版が変わりました。再撮影してください。",
+      "画像の準備中に対象版が変わりました。画像を再出力してください。",
     );
     check(!stat(join(s.folder, "closed.json")), "セッションは終了しています。");
     const dest = join(directory(s.shared, true), round);

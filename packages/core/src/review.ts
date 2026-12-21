@@ -1,3 +1,4 @@
+import { groups, text, type Group } from "./format.js";
 import { messages, type Entry as NativeEntry } from "./messages.js";
 import * as fs from "node:fs";
 import { join } from "node:path";
@@ -16,6 +17,7 @@ import {
 import { type Context, roundPath, revision } from "./project.js";
 
 export interface Image {
+  version?: number;
   id: string;
   name: string;
   caption: string;
@@ -26,7 +28,12 @@ export interface Image {
   mtimeMs: number;
   change: "追加" | "変更" | "同一";
 }
+export interface Diagram {
+  edges: { from: string; to: string; label?: string }[];
+}
 export interface Manifest {
+  groups?: Group[];
+  diagram?: Diagram;
   branch?: string;
   author?: string;
   round: string;
@@ -51,6 +58,26 @@ export function manifest(s: Context, id?: string) {
     m.session === s.id && m.round === key,
     "会話または投稿が一致しません。",
   );
+  m.title = text(m.title) ?? s.target;
+  m.author = text(m.author);
+  m.branch = text(m.branch) ?? (m.branch === "" ? "" : undefined);
+  m.message = text(m.message) ?? "";
+  m.created = text(m.created) ?? "";
+  m.removed = Array.isArray(m.removed) ? m.removed : [];
+  for (const image of m.images) {
+    image.caption = text(image.caption) ?? image.id;
+    image.change ??= "追加";
+    if (!Number.isSafeInteger(image.version) || image.version! < 1)
+      delete image.version;
+  }
+  const ids = new Set(m.images.map((i) => i.id));
+  m.groups = groups(m.groups, ids);
+  if (Array.isArray(m.diagram?.edges)) {
+    m.diagram.edges = m.diagram.edges.filter(
+      (e) => ids.has(e?.from) && ids.has(e?.to),
+    );
+    if (!m.diagram.edges.length) delete m.diagram;
+  } else delete m.diagram;
   return m;
 }
 export const stamp = (m: Manifest, decision: string) =>
@@ -554,6 +581,8 @@ export function conversation(s: Context, results: Reply[]) {
       : [];
     return {
       session: s.id,
+      ...(m.groups ? { groups: m.groups } : {}),
+      ...(m.diagram ? { diagram: m.diagram } : {}),
       branch: m.branch ?? s.branch,
       author: m.author ?? "エージェント",
       round: m.round,
@@ -564,6 +593,7 @@ export function conversation(s: Context, results: Reply[]) {
       state: result.state,
       images: m.images.map((image, i) => ({
         id: image.id,
+        ...(image.version ? { version: image.version } : {}),
         caption: image.caption,
         change: image.change,
         original: result.screens[i]!.original,
@@ -579,15 +609,22 @@ export function conversation(s: Context, results: Reply[]) {
 
 type Turn = ReturnType<typeof conversation>["turns"][number];
 export function agentMessage(
-  turn: { branch?: string } & Pick<
+  turn: { branch?: string; diagram?: Diagram; groups?: Group[] } & Pick<
     Turn,
     "session" | "round" | "message" | "created" | "author"
   > & {
-      images: { id: string; original: string; caption: string }[];
+      images: {
+        id: string;
+        original: string;
+        caption: string;
+        version?: number;
+      }[];
     },
 ) {
   return {
     id: turn.session + "/" + turn.round,
+    ...(turn.groups ? { groups: turn.groups } : {}),
+    ...(turn.diagram ? { diagram: turn.diagram } : {}),
     branch: turn.branch,
     session: turn.session,
     round: turn.round,
@@ -598,6 +635,7 @@ export function agentMessage(
     text: turn.message,
     images: turn.images.map((i) => ({
       screen: i.id,
+      ...(i.version ? { version: i.version } : {}),
       caption: i.caption,
       path: i.original,
     })),

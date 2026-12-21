@@ -91,15 +91,23 @@ app
   )
   .description("会話に画像や文章を投稿。文章のみなら -m を指定")
   .argument("[png...]", "例: 1-home.png 2-detail.png")
+  .option(
+    "--format <file>",
+    "画像IDとファイル名を含む投稿JSON。候補セット・線図も指定可能",
+  )
   .option("--author <name>", "会話に表示するエージェント名（共有先にも表示）")
   .option("-t, --title <title>", "話題の見出し")
   .option("-m, --message <text>", "投稿に添えるメッセージ")
   .option("-c, --caption <file=text>", "画像ごとの説明（繰り返し可）", append)
+  .option(
+    "--diagram <file>",
+    "この投稿の画像を結ぶ線図 JSON（from, to, label）",
+  )
   .option("--drop <name>", "前回から外すファイル名（繰り返し可）", append)
   .option("--expect <name>", "必須のファイル名（繰り返し可）", append)
   .option(
     "--capture <executable>",
-    "信頼する撮影プログラム。出力先は環境変数 DESIGN_FEEDBACK_OUTPUT",
+    "信頼する画像出力プログラム。出力先は環境変数 DESIGN_FEEDBACK_OUTPUT",
   )
   .action(async (files, opts) => {
     const result = await push(context(true), files, opts);
