@@ -1,0 +1,873 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Design Feedback — 会話に手書きで参加する</title>
+    <meta
+      name="description"
+      content="エージェントとの手書きコミュニケーションの場所。iPadで画像の上や余白に書き込み、元の会話に返せます。"
+    />
+    <link rel="icon" href="../assets/icons/pattern-12a/preview.png" />
+    <style>
+      :root {
+        --paper: #faf9f4;
+        --ink: #171d3d;
+        --soft: #505775;
+        --line: #d8d9df;
+        --blue: #3945e9;
+        --button: #3741e2;
+        --accent: #ff572b;
+        --panel: #ededff;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --paper: #121424;
+          --ink: #f7f6ff;
+          --soft: #c4c6df;
+          --line: #393c54;
+          --blue: #a3acff;
+          --button: #4953eb;
+          --accent: #ff805d;
+          --panel: #202441;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--paper);
+        color: var(--ink);
+        font:
+          16px/1.8 -apple-system,
+          BlinkMacSystemFont,
+          "Hiragino Sans",
+          sans-serif;
+        overflow-wrap: anywhere;
+      }
+      header,
+      main,
+      footer {
+        width: min(1136px, 90%);
+        margin: auto;
+      }
+      header,
+      nav,
+      .brand,
+      footer,
+      .links {
+        display: flex;
+        align-items: center;
+        gap: 24px;
+      }
+      header,
+      footer {
+        justify-content: space-between;
+        padding: 22px 0;
+      }
+      header {
+        border-bottom: 1px solid var(--line);
+      }
+      a {
+        color: var(--blue);
+        text-underline-offset: 5px;
+        font-weight: 650;
+      }
+      a:hover {
+        text-decoration-thickness: 2px;
+      }
+      a:focus-visible,
+      button:focus-visible {
+        outline: 3px solid var(--accent);
+        outline-offset: 4px;
+      }
+      nav a,
+      .brand {
+        color: var(--ink);
+        text-decoration: none;
+      }
+      nav a:hover {
+        text-decoration: underline;
+      }
+      nav,
+      footer,
+      .links {
+        font-size: 14px;
+      }
+      .brand {
+        gap: 10px;
+        font-size: 21px;
+        font-weight: 750;
+        letter-spacing: -0.04em;
+      }
+      .brand img {
+        width: 40px;
+        height: 40px;
+      }
+      .hero {
+        display: grid;
+        grid-template-columns: 1.1fr 1fr;
+        align-items: center;
+        gap: 5%;
+        padding: 48px 0 60px;
+      }
+      .kicker,
+      code,
+      pre {
+        font:
+          600 13px/1.65 ui-monospace,
+          Menlo,
+          monospace;
+      }
+      .kicker {
+        color: var(--blue);
+        letter-spacing: 0.09em;
+        margin: 0 0 18px;
+      }
+      h1,
+      h2,
+      h3,
+      p,
+      figure,
+      pre {
+        margin: 0;
+      }
+      h1 {
+        font-size: clamp(32px, 4.42vw, 55px);
+        line-height: 1.32;
+        letter-spacing: -0.055em;
+        font-weight: 800;
+      }
+      .ink {
+        color: var(--blue);
+        position: relative;
+        display: inline-block;
+      }
+      .ink svg {
+        position: absolute;
+        width: 105%;
+        height: 18%;
+        bottom: -3%;
+        left: -2%;
+        color: var(--accent);
+      }
+      .intro {
+        margin: 30px 0;
+        max-width: 28em;
+        color: var(--soft);
+        font-size: 17px;
+        line-height: 2;
+      }
+      .links {
+        flex-wrap: wrap;
+        gap: 18px;
+      }
+      .primary {
+        background: var(--button);
+        color: white;
+        text-decoration: none;
+        padding: 13px 22px;
+        border-radius: 12px;
+        display: inline-block;
+      }
+      .primary:hover {
+        background: #2832ba;
+      }
+      figure {
+        background-color: #414cee;
+        background-image: radial-gradient(#ffffff44 1px, transparent 1.2px);
+        background-size: 18px 18px;
+        border-radius: 28px;
+        display: grid;
+        justify-items: center;
+        gap: 20px;
+        padding: 32px 0 22px;
+      }
+      .device {
+        width: min(68%, 316px);
+        display: block;
+        border: 9px solid #15162b;
+        border-radius: 23px;
+        box-shadow:
+          0 12px 30px #10154959,
+          0 0 0 1px #adb1d5;
+      }
+      figcaption {
+        display: flex;
+        background: #202682;
+        border-radius: 24px;
+        padding: 4px;
+      }
+      button {
+        border: 0;
+        color: white;
+        line-height: 1.5;
+        font-family: inherit;
+        font-weight: 650;
+        font-size: 14px;
+        background: none;
+        border-radius: 22px;
+        min-height: 44px;
+        padding: 0 20px;
+        cursor: pointer;
+      }
+      button[aria-pressed="true"] {
+        background: white;
+        color: #282fbb;
+      }
+      section {
+        border-top: 1px solid var(--line);
+        padding: 56px 0;
+      }
+      h2 {
+        font-size: clamp(26px, 3vw, 38px);
+        line-height: 1.4;
+        letter-spacing: -0.04em;
+      }
+      ol {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 5%;
+        list-style: none;
+        padding: 0;
+        margin: 32px 0 0;
+      }
+      li {
+        border-top: 2px solid var(--blue);
+        padding-top: 18px;
+      }
+      h3 {
+        font-size: 20px;
+        margin: 10px 0 6px;
+      }
+      li p,
+      #start p,
+      footer {
+        color: var(--soft);
+      }
+      li code {
+        color: var(--blue);
+        font-size: 15px;
+      }
+      #start {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 6%;
+        align-items: center;
+      }
+      #start p {
+        margin: 18px 0;
+      }
+      pre {
+        background: var(--panel);
+        border-radius: 16px;
+        padding: 28px;
+        white-space: pre-wrap;
+        line-height: 2.1;
+      }
+      pre span {
+        color: var(--blue);
+      }
+      footer {
+        border-top: 1px solid var(--line);
+        flex-wrap: wrap;
+        gap: 12px;
+      }
+      @media (max-width: 800px) {
+        .hero,
+        ol,
+        #start {
+          grid-template-columns: 1fr;
+          gap: 30px;
+        }
+        .hero,
+        section {
+          padding: 36px 0;
+        }
+        .brand {
+          font-size: 17px;
+          gap: 7px;
+        }
+        .brand img {
+          width: 32px;
+          height: 32px;
+        }
+        header {
+          padding: 16px 0;
+          gap: 10px;
+        }
+        nav {
+          font-size: 13px;
+          gap: 14px;
+        }
+        nav a:first-child {
+          display: none;
+        }
+        h1 {
+          font-size: clamp(26px, 8.75vw, 48px);
+        }
+        .intro {
+          font-size: 16px;
+          margin: 22px 0;
+          line-height: 1.85;
+        }
+        figure {
+          padding: 24px 0 16px;
+          gap: 16px;
+          border-radius: 20px;
+        }
+        .device {
+          border-width: 7px;
+          border-radius: 17px;
+        }
+        pre {
+          padding: 18px;
+          font-size: 12px;
+        }
+        .links {
+          gap: 14px;
+          font-size: 13px;
+        }
+      }
+
+      .agents {
+        display: flex;
+        gap: 14px 32px;
+        align-items: baseline;
+        flex-wrap: wrap;
+        padding: 26px 0;
+      }
+      .agents h2 {
+        font:
+          600 14px ui-monospace,
+          monospace;
+        letter-spacing: 0.04em;
+        color: var(--blue);
+      }
+      .agents strong {
+        font-size: clamp(17px, 2vw, 24px);
+        letter-spacing: -0.03em;
+      }
+      .agents p,
+      .native p:not(.kicker),
+      details p {
+        color: var(--soft);
+      }
+      .agents p {
+        font-size: 15px;
+      }
+      .native {
+        display: grid;
+        grid-template-columns: 2fr 3fr;
+        align-items: center;
+        gap: 6%;
+      }
+      .native p:not(.kicker) {
+        margin: 16px 0;
+      }
+      .pair {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 5%;
+        padding: 7%;
+        background: var(--panel);
+        border-radius: 22px;
+      }
+      .pair img {
+        width: 100%;
+        display: block;
+        border-radius: 6%;
+        border: clamp(3px, 0.5vw, 7px) solid #16182c;
+        box-shadow: 0 10px 24px #11153624;
+      }
+      .pair a:last-child {
+        margin-top: 16%;
+      }
+      .faq {
+        display: grid;
+        grid-template-columns: 1fr 2fr;
+        gap: 32px;
+      }
+      details {
+        border-bottom: 1px solid var(--line);
+      }
+      summary {
+        font-size: 17px;
+        font-weight: 650;
+        cursor: pointer;
+        padding: 16px 0;
+      }
+      summary::marker {
+        color: var(--blue);
+      }
+      details p {
+        padding: 0 0 20px;
+      }
+      @media (max-width: 800px) {
+        .native,
+        .faq {
+          grid-template-columns: 1fr;
+          gap: 24px;
+        }
+        .agents {
+          gap: 10px 19px;
+        }
+        .agents h2 {
+          width: 100%;
+        }
+        .pair {
+          padding: 5%;
+        }
+      }
+
+      #menu {
+        display: none;
+        color: var(--blue);
+        padding: 0 10px;
+      }
+      #links {
+        gap: clamp(12px, 1.55vw, 22px);
+      }
+      #links a:last-child {
+        color: var(--blue);
+      }
+      #links a {
+        padding: 10px 0;
+      }
+      ol li {
+        position: relative;
+      }
+      ol li:not(:last-child)::after {
+        content: "→";
+        position: absolute;
+        left: 103%;
+        top: 45%;
+        color: var(--blue);
+        font-size: 22px;
+      }
+      .return {
+        margin-top: 26px;
+        border-bottom: 1px dashed var(--blue);
+        padding-bottom: 8px;
+        text-align: center;
+        font-weight: 650;
+        font-size: 14px;
+        color: var(--blue);
+      }
+      .examples {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 30px 6%;
+        margin: 30px 0;
+      }
+      article {
+        border-top: 1px solid var(--line);
+        padding-top: 8px;
+      }
+      article h3::before {
+        content: "";
+        display: inline-block;
+        border: 2px solid var(--accent);
+        border-radius: 55% 42%;
+        width: 16px;
+        height: 12px;
+        margin-right: 9px;
+        transform: rotate(-16deg);
+      }
+      article p,
+      #format p:not(.kicker) {
+        color: var(--soft);
+      }
+      #format {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 6%;
+        align-items: center;
+      }
+      #format p:not(.kicker) {
+        margin: 18px 0;
+      }
+      .sample {
+        background: var(--panel);
+        padding: 24px;
+        border-radius: 18px;
+      }
+      .sample pre {
+        padding: 0;
+        line-height: 1.65;
+      }
+      .sample #json {
+        margin: 10px 0 18px;
+      }
+      .icons {
+        display: flex;
+        gap: 16px;
+        margin-bottom: 18px;
+      }
+      .icons img {
+        width: 58px;
+        height: 58px;
+      }
+      @media (max-width: 1040px) {
+        header {
+          flex-wrap: wrap;
+          gap: 8px;
+        }
+        #menu {
+          display: block;
+        }
+        #links {
+          display: none;
+          width: 100%;
+          grid-template-columns: 1fr 1fr;
+          gap: 0 12px;
+        }
+        #menu[aria-expanded="true"] + #links {
+          display: grid;
+        }
+        #links a:first-child {
+          display: block;
+        }
+        #links a {
+          border-top: 1px solid var(--line);
+          font-size: 14px;
+        }
+      }
+      @media (max-width: 800px) {
+        #format,
+        .examples {
+          grid-template-columns: 1fr;
+          gap: 20px;
+        }
+        ol li:not(:last-child)::after {
+          content: "↓";
+          left: 48%;
+          top: 100%;
+          line-height: 28px;
+        }
+        .sample {
+          padding: 16px;
+        }
+      }
+    </style>
+  </head>
+  <body id="top">
+    <header>
+      <a class="brand" href="#top"
+        ><img src="../assets/icons/pattern-12a/preview.png" alt="" />Design
+        Feedback</a
+      >
+      <button
+        id="menu"
+        type="button"
+        aria-controls="links"
+        aria-expanded="false"
+      >
+        目次 ＋
+      </button>
+      <nav id="links" aria-label="目次">
+        <a href="#agents">対応環境</a><a href="#flow">仕組み</a
+        ><a href="#features">機能</a><a href="#cases">活用例</a
+        ><a href="#format">自由フォーマット</a><a href="#faq">FAQ</a
+        ><a href="#start">セットアップ</a>
+        <a href="https://github.com/nyanko3141592/design-feedback">GitHub ↗</a>
+      </nav>
+    </header>
+    <main>
+      <div class="hero">
+        <div>
+          <p class="kicker">iPad + Apple Pencil</p>
+          <h1>
+            会話に入り込んで、<br /><span class="ink"
+              >画像で<svg
+                viewBox="0 0 140 14"
+                preserveAspectRatio="none"
+                aria-hidden="true"
+              >
+                <path
+                  d="M4 11Q48 1 136 5"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="5"
+                  stroke-linecap="round"
+                /></svg></span
+            >フィードバック
+          </h1>
+          <p class="intro">
+            エージェントが出した案に、iPadで直接書き込む。余白に残したひと言も、次の
+            pull で元の会話に届きます。
+          </p>
+          <div class="links">
+            <a class="primary" href="#start">デモを試す ↓</a
+            ><a href="#format">画像の自由フォーマット ↓</a>
+          </div>
+        </div>
+        <figure>
+          <img
+            class="device"
+            id="screen"
+            src="../docs/ux/0.5.1/after-18-panel.png"
+            alt="旅行のデザインとアイコン案を並べ、矢印を書き込んだiPadのマップ"
+          />
+          <figcaption>
+            <button type="button" aria-controls="screen" aria-pressed="true">
+              マップ
+            </button>
+            <button
+              type="button"
+              aria-controls="screen"
+              aria-pressed="false"
+              data-image="../docs/ux/0.5.1/after-06-reply.png"
+              data-alt="元の会話で手書きのチェックが付いた返信を確認する画面"
+            >
+              返信を見る
+            </button>
+          </figcaption>
+        </figure>
+      </div>
+      <section class="agents" id="agents">
+        <h2>Works with</h2>
+        <strong>Claude Code</strong><strong>Codex</strong
+        ><strong>Gemini CLI</strong>
+        <p>
+          ほかにも、プロジェクト内でCLIを実行できるエージェントなら push / pull
+          を使えます。手書きの内容を読むには画像入力が必要です。
+        </p>
+      </section>
+      <section id="flow">
+        <h2>返事を待たずに、次の案へ。</h2>
+        <ol>
+          <li>
+            <code>01 / push</code>
+            <h3>エージェントが投稿</h3>
+            <p>
+              「どのアイコンがいい？」と候補を並べて投稿。自由フォーマットなら、PNGのファイル名とIDだけで始められます。
+            </p>
+          </li>
+          <li>
+            <code>02 / iPad</code>
+            <h3>同じマップに書き込む</h3>
+            <p>
+              ひとつの案を囲み、別の案から借りたい部分に矢印を引きます。全体を見渡して、右上の「送信」をタップ。
+            </p>
+          </li>
+          <li>
+            <code>03 / pull --json</code>
+            <h3>返信を次の案に生かす</h3>
+            <p>
+              エージェントは承認を待たずに作業を続けます。次の取得で原画と返信を一緒に読み、同じ会話に改訂案を投稿します。
+            </p>
+          </li>
+        </ol>
+        <p class="return">↶ 同じ会話に次の案を push</p>
+      </section>
+      <section class="native" id="features">
+        <div>
+          <p class="kicker">iPadOS / PencilKit</p>
+          <h2>余白も、返信になる。</h2>
+          <p>
+            2枚の案を見比べて、画像の下にApple
+            Pencilでメモ。ネイティブアプリなら、マップを開いたまま右端から会話を引き出せます。
+          </p>
+          <p>
+            複数の案に書き込むと、個別の返信と全体図が届きます。案をまたぐ矢印も、そのまま伝わります。
+          </p>
+          <p>
+            原画と返信はMacのプロジェクトごとに保存。iPadからTailscaleでMacに接続し、第三者のフィードバック中継サービスを使わずに同期します。
+          </p>
+          <a href="../apps/ipad/README.md">iPadアプリのビルド手順 ↗</a>
+        </div>
+        <div class="pair">
+          <a href="../docs/ux/0.5.1/dark-writing.png"
+            ><img
+              src="../docs/ux/0.5.1/dark-writing.png"
+              alt="2枚の案の下の余白に赤い線を引いたマップ"
+          /></a>
+          <a href="../docs/ux/0.5.1/after-06-reply.png"
+            ><img
+              src="../docs/ux/0.5.1/after-06-reply.png"
+              alt="会話パネルで原画と手書き返信を見比べる画面"
+          /></a>
+        </div>
+      </section>
+      <section id="cases">
+        <p class="kicker">Use cases</p>
+        <h2>どこに、何を書き込む？</h2>
+        <div class="examples">
+          <article>
+            <h3>新規デザイン案</h3>
+            <p>
+              一覧から詳細へ進む2画面を並べて、ボタンと遷移先を矢印で結ぶ。「ここから直接開きたい」を一本の線で伝えます。
+            </p>
+          </article>
+          <article>
+            <h3>改訂と版</h3>
+            <p>
+              同じ画像IDで改訂案を投稿。前の投稿と手書き返信を会話でたどり、直した位置にもう一度書き込めます。
+            </p>
+          </article>
+          <article>
+            <h3>A/B比較</h3>
+            <p>
+              「Aの見出しとBの写真を使いたい」。両方の好きな部分を囲んで、組み合わせ方を余白に書きます。
+            </p>
+          </article>
+          <article>
+            <h3>汎用アセット</h3>
+            <p>
+              アイコンやイラストの候補は1案ずつ別のPNGに。画像ごとに細部を指摘し、共通のメモもマップに残せます。
+            </p>
+          </article>
+        </div>
+        <a href="../docs/USE-CASES.md">ユースケースと今後の検討案 ↗</a>
+      </section>
+      <section id="format">
+        <div>
+          <p class="kicker">自由フォーマット</p>
+          <h2>PNGとIDから始める。</h2>
+          <p>
+            たとえばアイコン案を2枚。PNGと同じ場所に
+            <code>assets.json</code>
+            を置き、画像ごとにIDとファイル名を指定します。グループ、ラベル、版、線図は必要なときだけ加えます。
+          </p>
+          <p>
+            CLIをビルドしたら、初期化済みのプロジェクトで実行します。<code
+              >CLI</code
+            >
+            は<a href="../docs/SETUP.md">セットアップ手順</a
+            >で設定したパスです。
+          </p>
+          <a href="../docs/FORMAT.md">投稿例とフォーマット仕様 ↗</a>
+        </div>
+        <div class="sample">
+          <div class="icons">
+            <img
+              src="../assets/icons/pattern-12a/preview.png"
+              alt="候補Aのアイコン"
+            /><img
+              src="../assets/icons/pattern-12b/preview.png"
+              alt="候補Bのアイコン"
+            />
+          </div>
+          <pre><span>assets.json</span></pre>
+          <pre id="json">
+{
+  "images": [
+    {"id":"a","name":"a.png"},
+    {"id":"b","name":"b.png"}
+  ]
+}</pre>
+          <pre><span>node "$CLI" push -s icons --format assets.json</span></pre>
+        </div>
+      </section>
+      <section class="faq" id="faq">
+        <h2>よくある質問</h2>
+        <div>
+          <details open>
+            <summary>Design Feedbackって何？</summary>
+            <p>
+              エージェントとの手書きコミュニケーションの場所です。承認を管理するツールではありません。画面案、アイコン、写真などを同じマップに並べ、画像で会話に参加できます。
+            </p>
+          </details>
+          <details>
+            <summary>オープンソースですか？</summary>
+            <p>
+              はい。iPadアプリ、Macの同期サーバー、CLIのソースを<a
+                href="../LICENSE"
+                >MITライセンス</a
+              >で公開しています。iPad版はXcodeでビルドして使います。
+            </p>
+          </details>
+          <details>
+            <summary>手書きはどうやってエージェントに戻る？</summary>
+            <p>
+              送信すると元の投稿に返信画像が紐づきます。エージェントは次の
+              <code>pull --json</code>
+              で会話の流れと画像の保存先を受け取り、そのファイルを開いて確認します。
+            </p>
+          </details>
+          <details>
+            <summary>チャットへの画像添付やレビューと何が違う？</summary>
+            <p>
+              複数の案をまたいで書けて、後から原画と返信を一緒にたどれます。返信は任意で、承認を待って作業を止める必要はありません。
+            </p>
+          </details>
+          <details>
+            <summary>画像を第三者のサーバーに預ける？</summary>
+            <p>
+              同期に第三者の画像保管・中継サービスは使いません。Tailscaleは端末間の直接通信を優先し、接続環境によっては暗号化した通信を中継します。エージェントが画像を外部のモデルへ送るかは、利用するエージェントの設定によります。
+            </p>
+          </details>
+        </div>
+      </section>
+      <section id="start">
+        <div>
+          <h2>まずはMacで一往復</h2>
+          <p>
+            Node.js 22以上とpnpm
+            10を用意し、リポジトリ直下で実行します。返信を模した画像が一度だけ届き、<code
+              >PASS</code
+            >
+            と表示されたら成功です。
+          </p>
+          <p>
+            ローカルファーストの構成で実際に書き込むには、Macで同期APIを起動し、Tailscale
+            ServeとiPadアプリを設定します。
+          </p>
+          <div class="links">
+            <a href="../docs/SETUP.md">MacとiPadのセットアップ ↗</a
+            ><a href="https://github.com/nyanko3141592/design-feedback"
+              >GitHubで開く ↗</a
+            >
+          </div>
+        </div>
+        <pre><span># iPadなしで試せるローカルデモ</span>
+pnpm install --frozen-lockfile
+pnpm demo</pre>
+      </section>
+    </main>
+    <footer>
+      <span>Design Feedback · 0.5.1</span>
+      <div class="links">
+        <a href="../README.md">README</a><a href="#top">トップへ ↑</a
+        ><a href="../LICENSE">MIT</a>
+      </div>
+    </footer>
+    <script>
+      const menu = document.querySelector("#menu");
+      function toggleMenu(open) {
+        menu.setAttribute("aria-expanded", String(open));
+        menu.textContent = open ? "閉じる −" : "目次 ＋";
+      }
+      menu.addEventListener("click", () =>
+        toggleMenu(menu.getAttribute("aria-expanded") !== "true"),
+      );
+      document
+        .querySelector("#links")
+        .addEventListener("click", () => toggleMenu(false));
+      document.addEventListener("keydown", (event) => {
+        if (
+          event.key === "Escape" &&
+          menu.getAttribute("aria-expanded") === "true"
+        ) {
+          toggleMenu(false);
+          menu.focus();
+        }
+      });
+      const screenImage = document.querySelector("#screen");
+      const choices = document.querySelectorAll("figcaption button");
+      choices[0].dataset.image = screenImage.getAttribute("src");
+      choices[0].dataset.alt = screenImage.alt;
+      for (const choice of choices) {
+        choice.addEventListener("click", () => {
+          screenImage.src = choice.dataset.image;
+          screenImage.alt = choice.dataset.alt;
+          for (const item of choices)
+            item.setAttribute("aria-pressed", String(item === choice));
+        });
+      }
+    </script>
+  </body>
+</html>
