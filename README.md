@@ -1,56 +1,102 @@
-# design-feedback
+<p align="center"><img src="assets/icons/pattern-12a/preview.png" width="80" alt="Design Feedback app icon, 12A"></p>
 
-Join an agent’s conversation with handwritten feedback on any visual asset. Post icon options, illustrations, photos, diagrams or screenshots as PNGs. On the [iPad](apps/ipad/README.md), draw on an image or in its margins and send the result back to the same conversation. The agent keeps working and picks up your replies on the next `pull`.
+<h1 align="center">Design Feedback</h1>
 
-The sidebar groups conversations by project. Each conversation has its own board and history. The Mac keeps the files and serves them to the iPad over Tailscale. Only messages posted here enter the timeline.
+<p align="center"><strong>Join an agent’s conversation by drawing on the images it posts.</strong><br>
+Write with Apple Pencil on iPad. Your agent keeps working and gets the reply on its next <code>pull</code>.</p>
 
-**Example** — [Compare three app icon proposals at small sizes](assets/icons/comparison.png). For individual replies, post the three PNGs together as separate assets. A flattened comparison sheet counts as one image.
+<p align="center"><a href="docs/ux/0.5.1/after-18-panel.png"><img src="docs/ux/0.5.1/after-18-panel.png" width="41%" alt="An iPad board with a travel design, icon options, a drawn arrow and the conversation panel"></a>　<a href="docs/ux/0.5.1/after-06-reply.png"><img src="docs/ux/0.5.1/after-06-reply.png" width="41%" alt="A handwritten check mark returned to the original conversation on iPad"></a><br>
+<sub>iPad app 0.5.1 · Comparing designs on the map (left) and reading a reply (right)</sub></p>
 
-The [iPad map](docs/ux/map/README.md) puts large references and small candidate sets on the same drawing surface. Use [the flexible image format](docs/FORMAT.md) with `design-feedback push --format assets.json`. Each image needs only an ID and a filename. Add groups, labels, versions or connections when useful. See the [use cases](docs/USE-CASES.md) for the broader workflow.
+<p align="center"><a href="#quick-start">Quick start</a> · <a href="docs/FORMAT.md">Image format</a> · <a href="docs/SETUP.md">Mac + iPad setup</a> · <a href="#faq">FAQ</a> · <a href="#日本語の要約">日本語の要約</a></p>
 
-[セットアップ手順（日本語）](docs/SETUP.md) · [iPad build and connection](apps/ipad/README.md) · [File contract](docs/FEATURES.md)
+## 日本語の要約
 
-## Try a conversation
+**会話に入り込んで画像でフィードバックする。** Design Feedback は、エージェントとの手書きコミュニケーションの場所です。レビューや承認を管理するツールではありません。
 
-Use Node.js 22+ and pnpm 10. Install Go 1.25+ for the Mac sync server, simulator demo and full test suite. From this repository, build once.
+たとえば、エージェントが並べたアイコン案の一つを丸で囲み、別の案から借りたい部分を矢印で示せます。返信は元の投稿と一緒に残ります。エージェントは作業を続け、次の `pull` で手書きの意図を読み取ります。
+
+[セットアップ](docs/SETUP.md) · [自由フォーマット](docs/FORMAT.md) · [使い方の例](docs/USE-CASES.md) · [ポータルサイト](site/index.html)（ローカルで開く） · [サイトマップ](docs/SITEMAP.md)
+
+## Works with
+
+**Claude Code · Codex · Gemini CLI · any agent with shell access to the project**
+
+The interface is two CLI commands, `push` and `pull`. The agent needs image input to interpret handwriting. These are examples of the shell workflow, with no agent-specific plugins required.
+
+## Keep the conversation moving
+
+| ① Agent · `push` → | ② iPad · Draw and send → | ③ Agent · `pull --json` |
+| --- | --- | --- |
+| Post PNGs and a question in a conversation. | Draw over the images or between them with Apple Pencil. Tap **送信** at the top right. | Read the new reply alongside the original, then post the next iteration in the same conversation. |
+
+There is no review queue or approval gate. Only messages posted here enter the timeline.
+
+- **One map per conversation.** Pan and zoom across photos, drawings, app screens and icon options. Fit the entire drawing with **全体を表示**. Open **会話** to read the timeline alongside the map.
+- **Replies in context.** Mark several images to send individual replies and an overview. The Mac keeps the originals and replies in the project’s `.feedback/` folder. Projects and branches stay separate.
+- **Flexible input.** With [the image format](docs/FORMAT.md), each PNG needs just an ID and filename. Add labels, groups, versions or connections when useful. Post separate images for individual replies. A flattened [comparison sheet](assets/icons/comparison.png) counts as one image.
+
+## FAQ
+
+**What is Design Feedback?** A local-first space for handwritten conversations with coding agents. The native [iPad app](apps/ipad/README.md) puts the project’s images on a shared map where you can draw with Apple Pencil.
+
+**Is it open source?** Yes. The iPad client, Mac sync server and CLI are included under the [MIT license](LICENSE). Build the app with Xcode.
+
+**How does my feedback get back?** Sending saves a reply linked to the original post. On the next `pull --json`, the agent reads the timeline and opens the returned image paths relative to `.feedback/`.
+
+**Why use it instead of chat attachments or a review queue?** Draw a single arrow across two proposals and keep the overview with the individual replies. You can return later, and work continues without waiting for approval.
+
+**Where do my images go?** The iPad connects to your Mac’s sync API over Tailscale. No third-party application relay stores or forwards your feedback. Tailscale can relay encrypted traffic when a direct network path is unavailable. Your agent’s own settings determine what it sends to a model provider.
+
+## Quick start
+
+### 1. Try a local round trip without an iPad
+
+From the repository root, use Node.js 22+ and pnpm 10. If pnpm is unavailable, replace `pnpm` with `npx --yes pnpm@10.28.2`.
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm build
-CLI="$PWD/packages/cli/dist/index.js"
-node "$CLI" --help
 pnpm demo
 ```
 
-If pnpm is unavailable, use `npx --yes pnpm@10.28.2` in its place. The CLI runs locally from the checkout.
+Look for **PASS**. The demo builds the CLI, posts sample images in a temporary project and verifies that a simulated drawing reaches the right post exactly once. No server or Tailscale configuration is needed.
 
-`pnpm demo` creates an isolated example and verifies that a simulated drawing reaches the right post exactly once. On a Mac with Xcode, XcodeGen and an iPad simulator runtime, `scripts/demo-ipad.sh` runs the native app and draws through PencilKit. See [setup](docs/SETUP.md) for prerequisites and runtime selection.
+### 2. Start a real conversation
 
-In your project, start with a PNG export named `1-home.png`. To compare icons instead, use individual files such as `1-icon-09.png`, `2-icon-10.png` and `3-icon-11.png` in the same `push`.
-
-```sh
-cd /path/to/your/project
-node "$CLI" init                   # preview only
-node "$CLI" init --yes
-node "$CLI" push 1-home.png -s checkout --author "UI agent" -t "Checkout" \
-  -m "Look at the total" -c "1-home.png=Before payment"
-```
-
-To show a transition, save `{"edges":[{"from":"home","to":"detail","label":"Open"}]}` as `flow.json` and run `design-feedback push 1-home.png 2-detail.png --diagram flow.json`. The [optional diagram](docs/DESIGN.md#任意の線図) applies to that post only.
-
-Keep working after posting. On the iPad, select a conversation, draw on or between images, then tap the top-right send button. Use **全体を表示** to fit images and ink together. When several images are marked, you receive individual replies and an overview attached to the largest targeted original. Swipe in from the right edge or tap **会話** to read the timeline over the map and open the single-image editor. You can reply several times before the agent returns. For a local trial without an iPad, save a marked-up copy as `1-home_annotated.png` in the printed folder.
+In the same shell, set `PROJECT` to an existing project containing `1-home.png`. Preview the local changes before applying them.
 
 ```sh
-node "$CLI" push -s checkout -m "Adjusting the spacing"
-node "$CLI" pull --json
-node "$CLI" push 1-home.png -s checkout -m "Updated total"
+CLI="$PWD/packages/cli/dist/index.js"
+PROJECT="/path/to/your/project"
+node "$CLI" -C "$PROJECT" init
+node "$CLI" -C "$PROJECT" init --yes
+node "$CLI" -C "$PROJECT" push "$PROJECT/1-home.png" -s checkout -m "Where should the total go?"
 ```
+
+Prefer your own filenames? Place `assets.json` next to the PNGs as shown in [FORMAT.md](docs/FORMAT.md), then run `node "$CLI" -C "$PROJECT" push -s icons --format "$PROJECT/assets.json"`.
+
+### 3. Draw a reply and pick it up
+
+[Connect the iPad](docs/SETUP.md) to the Mac serving this project, select **checkout**, draw and send. To try this locally instead, save a marked-up copy as `1-home_annotated.png` in the post folder printed by the CLI.
+
+```sh
+node "$CLI" -C "$PROJECT" pull -s checkout --json
+```
+
+Open the reply image under `$PROJECT/.feedback/` using the returned path. Post the next change with the same `-s checkout`. Run the examples below from your project directory unless a repository path is specified.
+
+<details>
+<summary>Reading the JSON timeline and limiting context</summary>
 
 Read `conversations[0].timeline` in order. Each event includes `author`, `role`, `kind`, `text`, `images` and `audio`. Open `images[].path` relative to `.feedback/`. A human message points back to the original post via `reply_to`. `push --json` returns the posted message in `event`. The optional `--author` is a shared display label, not an authenticated identity. Match `session` and `round` to `turns[]` and `reply_id` to `replies[].id` for the original, annotated image, notes and audio. Check the branch and revision before applying a suggestion. `new_replies` contains IDs archived during this call. A repeated pull retains the history. Posts appear before the first human reply. Only an empty project returns `conversations: []`. Use `-s checkout` to narrow the result to one topic on the current branch.
 
 For a long-running project, `pull --context 20 --json` keeps the latest 20 posts plus the posts with new replies, the most recent reply, or pending issues. All replies to each included post stay together. `omitted_turns` counts skipped posts. This limits output only. Run plain `pull --json` for full history. Within each response, use `turns[event.turn_index]` and, for a human message, `turn.replies[event.reply_index]`. Persist IDs across calls because these positions can change.
 
+</details>
+
 ## Share with an iPad
+
+For the standard connection, use macOS, Go 1.25+, Python 3, Tailscale, Xcode and XcodeGen. See [the complete setup guide](docs/SETUP.md) for signing and device installation. For a simulator round trip, run `scripts/demo-ipad.sh` with an iPad simulator runtime.
 
 On the Mac, set `PROJECT` to the absolute project path. From the repository root, check that port 8787 is available and restrict tailnet access to trusted devices. Anyone with access to this port can read posts and reply.
 
@@ -106,6 +152,8 @@ To capture automatically, pass a trusted executable with `push --capture ./captu
 **Recovery.** Exit 0 means success, 1 means a command or project error, 2 means at least one round needs attention, and 3 means wait timed out. Read `issues` and, for a single session, `rounds[].warnings` and `error`. For a partial copy, finish saving and retry. For conflicting copies, keep only the intended annotation. For optional file signals, use `push --markers` and rename the appropriate template. An `approved.txt` requires `pull --trust-marker` on a reviewer-only share or explicit confirmation via `approve`.
 
 ## Development
+
+Run from the repository root with Go 1.25+ for the sync server and full test suite.
 
 ```sh
 pnpm test
