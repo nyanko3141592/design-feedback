@@ -642,3 +642,13 @@ test("free-form input needs only image names and IDs and preserves optional cont
     assert.equal(run("push", "--format", "post.json").code, 1);
   }
 });
+
+test("malformed format input explains the minimum post without echoing its contents", (t) => {
+  const { init, run, file } = fixture(t, true);
+  init();
+  fs.writeFileSync(file("broken.json"), '{"secretValue": ???}');
+  const result = run("push", "--format", "broken.json");
+  assert.equal(result.code, 1);
+  assert.match(result.error, /broken\.json.*images.*name/);
+  assert.doesNotMatch(result.error, /secretValue/);
+});

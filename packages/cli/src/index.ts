@@ -23,7 +23,7 @@ const app = new Command()
   .helpOption("-h, --help", "使い方を表示")
   .helpCommand("help [command]", "コマンドの使い方を表示")
   .name("design-feedback")
-  .version("0.5.0")
+  .version("0.5.1")
   .description(
     "会話に入り込んで、画像でフィードバックする。投稿後も作業を続けられます。",
   )
@@ -44,6 +44,7 @@ const app = new Command()
 はじめて使うとき
   design-feedback init                  変更予定を確認
   design-feedback init --yes --sharing  初期化して共有方法を表示
+  design-feedback push -s icons --format assets.json  番号なしの画像を投稿
   design-feedback push 1-home.png --author UI担当 -m 余白を広げました
   design-feedback push -m 位置を調整中です
   design-feedback pull --json           会話と新しい返信を読む
@@ -91,6 +92,17 @@ app
   )
   .description("会話に画像や文章を投稿。文章のみなら -m を指定")
   .argument("[png...]", "例: 1-home.png 2-detail.png")
+  .addHelpText(
+    "after",
+    `
+番号のない PNG を送る
+  画像と同じフォルダに assets.json を保存します。
+  {"images":[{"id":"a","name":"青.png"},{"id":"b","name":"橙.png"}]}
+  design-feedback push -s icons --format assets.json
+
+この回に並べる画像をすべて指定します。以前の回の画像は履歴に残ります。
+Git 管理外では -s で話題を指定してください。`,
+  )
   .option(
     "--format <file>",
     "画像IDとファイル名を含む投稿JSON。候補セット・線図も指定可能",

@@ -43,7 +43,15 @@ export function groups(value: unknown, ids: Set<string>): Group[] | undefined {
 
 // Only the image references are input paths. Never interpret arbitrary metadata as paths.
 export function input(file: string) {
-  const raw = JSON.parse(read(file, 1024 * 1024).toString("utf8"));
+  const contents = read(file, 1024 * 1024).toString("utf8");
+  let raw;
+  try {
+    raw = JSON.parse(contents);
+  } catch {
+    throw new Error(
+      `--format の ${file} を JSON として読めません。引用符・カンマ・括弧を確認してください。最小例: {"images":[{"id":"a","name":"a.png"}]}`,
+    );
+  }
   check(
     Array.isArray(raw?.images) && raw.images.length,
     "--format には images 配列を指定してください。",
