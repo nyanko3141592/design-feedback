@@ -1,5 +1,5 @@
-import ImageIO
 import CryptoKit
+import ImageIO
 import PencilKit
 import XCTest
 
@@ -17,6 +17,60 @@ final class ExchangeTests: XCTestCase {
     let image = try Exchange.downsample(CGImageSourceCreateWithData(png as CFData, nil))
     XCTAssertEqual(image.height, 620)
     XCTAssertEqual(image.width, 285, accuracy: 1)
+  }
+
+  @MainActor
+  private func line(_ x: Int, _ end: Int, y: Int) -> PKStroke {
+    let points = (0...20).map { n in
+      PKStrokePoint(
+        location: CGPoint(x: x + (end - x) * n / 20, y: y),
+        timeOffset: Double(n) * 0.01, size: CGSize(width: 6, height: 6),
+        opacity: 1, force: 1, azimuth: 0, altitude: 1)
+    }
+    return PKStroke(
+      ink: PKInk(.pen, color: .red),
+      path: PKStrokePath(controlPoints: points, creationDate: Date()))
+  }
+
+  @MainActor
+  func testBoardBoundariesAndExtendedMargins() {
+    let board = BoardLayout(width: 480, height: 1100)
+    let drawing = PKDrawing(strokes: [line(450, 510, y: 1000)])
+    XCTAssertEqual(board.targets(drawing, count: 3), [0, 1])
+    XCTAssertEqual(board.targets(PKDrawing(strokes: [line(1000, 1100, y: 35)]), count: 3), [2])
+    XCTAssertEqual(board.targets(PKDrawing(), count: 3), [])
+  }
+
+  @MainActor
+  func testBoardPartialRetryAndStablePlacement() async throws {
+    let (root, dir, original) = try fixture()
+    let next = root.appending(path: "demo/r002")
+    try FileManager.default.copyItem(at: dir, to: next)
+    let file = next.appending(path: "round.json")
+    let json = try String(contentsOf: file, encoding: .utf8)
+      .replacingOccurrences(of: "r001", with: "r002")
+      .replacingOccurrences(of: "nonce", with: "nonce2")
+    try Data(json.utf8).write(to: file)
+    let exchange = Exchange()
+    let board = BoardSession()
+    let items = TimelineItem.history(try await exchange.scan(root).turns)
+    board.update(items)
+    XCTAssertEqual(board.cards.count, 2)
+    board.canvas.drawing = PKDrawing(strokes: [line(100, 200, y: 660), line(620, 710, y: 650)])
+    board.canvasViewDrawingDidChange(board.canvas)
+    board.update([items[1]])
+    XCTAssertEqual(board.cards.count, 2)
+    let missing = next.appending(path: "1-home.png")
+    try FileManager.default.removeItem(at: missing)
+    await board.send(exchange)
+    XCTAssertNotNil(board.failure)
+    XCTAssertEqual(board.targets, [0, 1])
+    try original.write(to: missing)
+    await board.send(exchange)
+    let result = try await exchange.scan(root)
+    XCTAssertEqual(result.turns.map { $0.messages.count }, [1, 1])
+    XCTAssertTrue(board.canvas.drawing.strokes.isEmpty)
+    XCTAssertEqual(board.cards.count, 1)
   }
 
   func fixture() throws -> (URL, URL, Data) {

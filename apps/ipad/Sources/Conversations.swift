@@ -113,6 +113,9 @@ final class Inbox: ObservableObject {
 
 struct Conversations: View {
   @StateObject private var inbox = Inbox()
+  @StateObject private var boards = BoardShelf()
+  @State private var showBoard = true
+  @State private var columns: NavigationSplitViewVisibility = .detailOnly
   @Environment(\.scenePhase) private var phase
   @State private var selection: String?
   @State private var editor: Picture?
@@ -132,7 +135,7 @@ struct Conversations: View {
     return inbox.timeline.reversed().filter { keys.insert($0.turn.post.project.id).inserted }
   }
   var body: some View {
-    NavigationSplitView {
+    NavigationSplitView(columnVisibility: $columns) {
       List(selection: $selection) {
         if let notice = inbox.notice { Text(notice).foregroundStyle(.orange).font(.callout) }
         ForEach(threads, id: \.turn.post.project.id) { item in
@@ -163,52 +166,68 @@ struct Conversations: View {
       {
         let current = selected.turn
         let items = inbox.timeline.filter { $0.turn.post.project.id == current.post.project.id }
-        ScrollViewReader { proxy in
-          ScrollView {
-            LazyVStack(alignment: .leading, spacing: 32) {
-              ForEach(items) { event in
-                if let message = event.message {
-                  ReplyCard(
-                    turn: event.turn, message: message, exchange: inbox.exchange,
-                    showPost: {
-                      returnTo = event.id
-                      proxy.scrollTo(event.postID, anchor: .top)
+        let boardKey = current.root.absoluteString + "/" + current.post.project.id
+        VStack(spacing: 0) {
+          Picker("表示", selection: $showBoard) {
+            Text("ボード").tag(true)
+            Text("会話").tag(false)
+          }.pickerStyle(.segmented).frame(maxWidth: 280).padding(.vertical, 8)
+          if showBoard {
+            BoardView(
+              session: boards.session(for: boardKey), items: items, exchange: inbox.exchange
+            ) {
+              await inbox.refresh()
+            }
+          } else {
+            ScrollViewReader { proxy in
+              ScrollView {
+                LazyVStack(alignment: .leading, spacing: 32) {
+                  ForEach(items) { event in
+                    if let message = event.message {
+                      ReplyCard(
+                        turn: event.turn, message: message, exchange: inbox.exchange,
+                        showPost: {
+                          returnTo = event.id
+                          proxy.scrollTo(event.postID, anchor: .top)
+                        }
+                      ) {
+                        editor = $0
+                      }
+                    } else {
+                      TurnCard(turn: event.turn, exchange: inbox.exchange) { editor = $0 }
                     }
-                  ) {
-                    editor = $0
                   }
-                } else {
-                  TurnCard(turn: event.turn, exchange: inbox.exchange) { editor = $0 }
+                }.padding(28)
+              }
+              .defaultScrollAnchor(items.count == 1 ? .top : .bottom)
+              .toolbar {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                  if let returnTo, items.contains(where: { $0.id == returnTo }) {
+                    Button("返信に戻る", systemImage: "arrow.uturn.forward") {
+                      proxy.scrollTo(returnTo, anchor: .bottom)
+                      self.returnTo = nil
+                    }.accessibilityIdentifier("back-to-reply")
+                  }
+                  if let last = items.last, items.count > 1 {
+                    Button("最新へ", systemImage: "arrow.down.to.line") {
+                      proxy.scrollTo(last.id, anchor: .bottom)
+                      returnTo = nil
+                    }.accessibilityIdentifier("latest-message")
+                  }
                 }
               }
-            }.padding(28)
-          }
-          .defaultScrollAnchor(items.count == 1 ? .top : .bottom)
-          .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-              if let returnTo, items.contains(where: { $0.id == returnTo }) {
-                Button("返信に戻る", systemImage: "arrow.uturn.forward") {
-                  proxy.scrollTo(returnTo, anchor: .bottom)
-                  self.returnTo = nil
-                }.accessibilityIdentifier("back-to-reply")
-              }
-              if let last = items.last, items.count > 1 {
-                Button("最新へ", systemImage: "arrow.down.to.line") {
-                  proxy.scrollTo(last.id, anchor: .bottom)
+              .onChange(of: items.map(\.id)) { _, ids in
+                if let sent, ids.contains(sent) {
+                  withAnimation { proxy.scrollTo(sent, anchor: .bottom) }
                   returnTo = nil
-                }.accessibilityIdentifier("latest-message")
+                  self.sent = nil
+                }
               }
             }
-          }
-          .onChange(of: items.map(\.id)) { _, ids in
-            if let sent, ids.contains(sent) {
-              withAnimation { proxy.scrollTo(sent, anchor: .bottom) }
-              returnTo = nil
-              self.sent = nil
-            }
+            .refreshable { await inbox.refresh() }
           }
         }
-        .id(current.post.project.id)
+        .id(boardKey)
         .onChange(of: current.post.project.id, initial: true) { _, id in
           selection = id
           returnTo = nil
@@ -216,7 +235,6 @@ struct Conversations: View {
         .background(Color(uiColor: .systemGroupedBackground))
         .navigationTitle(current.post.project.name)
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await inbox.refresh() }
       } else {
         ContentUnavailableView {
           Label("画像で会話に参加する", systemImage: "pencil.and.scribble")

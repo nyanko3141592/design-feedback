@@ -1,4 +1,4 @@
-# Mac と iPad のセットアップ — v0.2.1
+# Mac と iPad のセットアップ — v0.3.0
 
 [会話の設計](DESIGN.md) · [機能と試験条件](FEATURES.md) · [iPad アプリ](../apps/ipad/README.md)
 
@@ -25,7 +25,7 @@ PROJECT="$HOME/DesignFeedbackDemo"
 
 ### macOS でのメモリ計測
 
-`pnpm test` の後で `python3 scripts/bench-sync.py` を実行する。ベンチマークは一時フォルダと loopback の空きポートを使い、実際の交換先や Serve 設定を変更しない。1206×2622 の疑似乱数 PNG を GET・POST し、`ps` でサーバー単体の RSS をサンプリングする。続いて 256×256 の PNG 付き投稿を1,000件複製し、`/usr/bin/time -l` で `pull --json` の初回と再実行5回の中央値を計測する。出力は秒と MiB。v0.2.0 と比較するときは旧版を別フォルダに展開し、依存導入・ビルド後にそこから `python3 /path/to/v0.2.1/scripts/bench-sync.py node apps/server/server.mjs` を実行する。
+`pnpm test` の後で `python3 scripts/bench-sync.py` を実行する。ベンチマークは一時フォルダと loopback の空きポートを使い、実際の交換先や Serve 設定を変更しない。1206×2622 の疑似乱数 PNG を GET・POST し、`ps` でサーバー単体の RSS をサンプリングする。続いて 256×256 の PNG 付き投稿を1,000件複製し、`/usr/bin/time -l` で `pull --json` の初回と再実行5回の中央値を計測する。出力は秒と MiB。v0.2.0 と比較するときは旧版を別フォルダに展開し、依存導入・ビルド後にそこから `python3 /path/to/v0.3.0/scripts/bench-sync.py node apps/server/server.mjs` を実行する。
 
 ### シミュレータでの自動往復
 
@@ -35,7 +35,7 @@ macOS、Xcode、XcodeGen、iOS 26.4 Simulator ランタイムを使用する。�
 scripts/demo-ipad.sh
 ```
 
-専用の一時 iPad を作り、架空の会話を Debug アプリに渡す。単体試験と画面操作試験で、修正版を開いて指で描き、PencilKit の合成結果を送る。既定は一時的な localhost API 経由。代替のフォルダ経由は `DF_DEMO_MODE=folder scripts/demo-ipad.sh` で試せる。Mac で `pull` を2回行い、画素差、寸法、返信先、重複なしを検査する。成功時は `PASS · CLI → iPad Simulator → PencilKit → CLI` を表示する。試験用端末だけを終了・削除し、ログと画像は表示された一時フォルダに残す。既存のシミュレータや実機にはインストールしない。実機の Apple Pencil 操作は手順5で行う。
+専用の一時 iPad を作り、架空の会話を Debug アプリに渡す。ボード上の2枚の下に別々の線を描いてまとめて送り、会話の単一画像でも送信する。pull 後に2件の返信先・画像下部の赤い描線・元の青いボタン位置、個別返信1件を検査する。既定は一時的な localhost API 経由。代替のフォルダ経由は `DF_DEMO_MODE=folder scripts/demo-ipad.sh` で試せる。Mac で `pull` を2回行い、画素差、寸法、返信先、重複なしを検査する。成功時は `PASS · CLI → iPad Simulator → PencilKit → CLI` を表示する。試験用端末だけを終了・削除し、ログと画像は表示された一時フォルダに残す。既存のシミュレータや実機にはインストールしない。実機の Apple Pencil 操作は手順5で行う。
 
 ## 2. 対象プロジェクトと共有境界
 
@@ -128,7 +128,7 @@ node "$CLI" -C "$PROJECT" pull --json
 node "$CLI" -C "$PROJECT" pull --context 20 --json
 ```
 
-3. 本人は画面を開き、Apple Pencil で丸や矢印を描き「画像を送る」。文字や音声は任意。返信は元の投稿の `messages/<uuid>/` に残る。
+3. 本人は「ボード」で Apple Pencil を使い、画像上や点線までの余白に描く。指で移動、2本指で拡大縮小。「2 枚を送る」など枚数を確認して送る。「会話」は文脈の確認、原寸での手書き、文字や音声の追加に使う。返信は元の投稿の `messages/<uuid>/` に残る。
 4. エージェントは再開時に `issues` と `new_replies` を確認し、`conversations[0].timeline` の `reply_to`、`images[].path` から原画と描線を比較する。パスはプロジェクトの `.feedback/` 基準。以前の版と現版を照合し、必要なら修正して続きを投稿する。取り込み済み ID と処理済み ID は別に管理する。承認や完了操作は不要。
 
 ## 6. 切り分け

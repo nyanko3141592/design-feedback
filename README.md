@@ -1,6 +1,6 @@
 # design-feedback
 
-Join your coding agents’ conversation with an image. An agent posts a screenshot or a short update. Open the [iPad app](apps/ipad/README.md), circle a detail, draw an arrow and send the image into the conversation. The next update appears alongside your earlier drawings. Nobody has to wait for approval.
+Join your coding agents’ conversation with an image. An agent posts a screenshot or a short update. Open the [iPad app](apps/ipad/README.md), compare posts side by side, write on the screenshots or in their margins and send your drawings into the conversation. The next update appears alongside your earlier drawings. Nobody has to wait for approval.
 
 Each project has a continuous timeline across branches. The Mac keeps the files. A small local API connects the iPad over Tailscale Serve. Only messages posted here appear in the timeline. There is no automatic import from other chat apps.
 
@@ -32,7 +32,7 @@ node "$CLI" push 1-home.png -s checkout --author "UI agent" -t "Checkout" \
   -m "Look at the total" -c "1-home.png=Before payment"
 ```
 
-Keep working after posting. In the iPad app, tap the screenshot, draw on it and send. You can reply several times before the agent returns. For a local trial without an iPad, save a marked-up copy as `1-home_annotated.png` in the printed folder.
+Keep working after posting. On the iPad board, draw anywhere in a card’s column and send. Each marked column becomes a separate reply to its original post. Switch to **会話** for the full timeline and single-image editor. You can reply several times before the agent returns. For a local trial without an iPad, save a marked-up copy as `1-home_annotated.png` in the printed folder.
 
 ```sh
 node "$CLI" push -s checkout -m "Adjusting the spacing"

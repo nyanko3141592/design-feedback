@@ -52,16 +52,44 @@ const pull = () => JSON.parse(execFileSync(process.execPath,
   ["packages/cli/dist/index.js", "-C", root, "pull", "--json"], {encoding:"utf8"}));
 const first = pull();
 const history = first.conversations[0].timeline;
-const event = history.at(-1);
-assert.deepEqual(first.new_replies, [event.id]);
-assert.equal(event.role, "human");
-assert.equal(event.kind, "image");
-assert.equal(event.reply_to, history[3].id);
+const images = history.filter(e => first.new_replies.includes(e.id));
+assert.equal(images.length, 3); // Two board cells and the single-image editor.
+assert.equal(first.new_replies.length, 3);
 const image = e => PNG.sync.read(readFileSync(join(root, ".feedback", e.images[0].path)));
-const before = image(history[3]), after = image(event);
-assert.equal(before.width, after.width);
-assert.equal(before.height, after.height);
-assert(!before.data.equals(after.data));
+const originals = history.filter(e => e.role === "agent" && e.images.length);
+const margins = [];
+let edited = 0;
+for (const event of images) {
+  assert.equal(event.role, "human");
+  assert.equal(event.kind, "image");
+  const n = originals.findIndex(e => e.id === event.reply_to);
+  assert.notEqual(n, -1);
+  const before = image(originals[n]), after = image(event);
+  assert.equal(before.width, after.width);
+  assert.equal(before.height, after.height);
+  assert(!before.data.equals(after.data));
+  // Locate the blue button and the red stroke independently in the delivered PNG.
+  let red = 0, redX = 0, blue = 0, blueX = 0;
+  for(let y=0;y<after.height;y++) for(let x=0;x<after.width;x++){
+    const pos=(y*after.width+x)*4;
+    const r=after.data[pos],g=after.data[pos+1],b=after.data[pos+2];
+    if(y>after.height*0.80 && r>185 && g<125 && b<135){red++;redX+=x;}
+    if(y>after.height*0.50 && r<120 && b>155 && g<135){blue++;blueX+=x;}
+  }
+  if(red>50){
+    assert(blue>500);
+    // The first card's line starts on the left, the second on the right.
+    assert.equal(redX/red<after.width/2,n===0);
+    assert.equal(blueX/blue<after.width*0.56,n===0);
+    console.log("Margin verified",event.reply_to,red,"red pixels below the photo");
+    margins.push(n);
+  } else {
+    assert.equal(n,1);
+    edited++;
+  }
+}
+assert.deepEqual(margins.sort(),[0,1]);
+assert.equal(edited,1);
 assert.deepEqual(pull().new_replies, []);
-console.log("PASS · CLI → iPad Simulator → PencilKit → CLI",after.width,after.height);
+console.log("PASS · CLI → iPad Simulator → PencilKit → CLI",image(images[0]).width,image(images[0]).height);
 JS
