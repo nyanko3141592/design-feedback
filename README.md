@@ -1,8 +1,12 @@
 # design-feedback
 
-Join your coding agents’ conversation with an image. An agent posts a screenshot or a short update. Open the [iPad app](apps/ipad/README.md), compare posts side by side, write on the screenshots or in their margins and send your drawings into the conversation. The next update appears alongside your earlier drawings. Nobody has to wait for approval.
+Join an agent’s conversation with handwritten feedback on any visual asset. Post icon options, illustrations, photos, diagrams or screenshots as PNGs. On the [iPad](apps/ipad/README.md), draw on an image or in its margins and send the result back to the same conversation. The agent keeps working and picks up your replies on the next `pull`.
 
-Each project has a continuous timeline across branches. The Mac keeps the files. A small local API connects the iPad over Tailscale Serve. Only messages posted here appear in the timeline. There is no automatic import from other chat apps.
+The sidebar groups conversations by project. Each conversation has its own board and history. The Mac keeps the files and serves them to the iPad over Tailscale. Only messages posted here enter the timeline.
+
+**Example** — [Compare three app icon proposals at small sizes](assets/icons/comparison.png). For individual replies, post the three PNGs together as separate assets. A flattened comparison sheet counts as one image.
+
+The [iPad map](docs/ux/map/README.md) puts large references and small candidate sets on the same drawing surface. Use [the flexible image format](docs/FORMAT.md) with `design-feedback push --format assets.json`. Each image needs only an ID and a filename. Add groups, labels, versions or connections when useful. See the [use cases](docs/USE-CASES.md) for the broader workflow.
 
 [セットアップ手順（日本語）](docs/SETUP.md) · [iPad build and connection](apps/ipad/README.md) · [File contract](docs/FEATURES.md)
 
@@ -22,7 +26,7 @@ If pnpm is unavailable, use `npx --yes pnpm@10.28.2` in its place. The CLI runs 
 
 `pnpm demo` creates an isolated example and verifies that a simulated drawing reaches the right post exactly once. On a Mac with Xcode, XcodeGen and an iPad simulator runtime, `scripts/demo-ipad.sh` runs the native app and draws through PencilKit. See [setup](docs/SETUP.md) for prerequisites and runtime selection.
 
-In your project, start with a real PNG named `1-home.png`.
+In your project, start with a PNG export named `1-home.png`. To compare icons instead, use individual files such as `1-icon-09.png`, `2-icon-10.png` and `3-icon-11.png` in the same `push`.
 
 ```sh
 cd /path/to/your/project
@@ -32,7 +36,9 @@ node "$CLI" push 1-home.png -s checkout --author "UI agent" -t "Checkout" \
   -m "Look at the total" -c "1-home.png=Before payment"
 ```
 
-Keep working after posting. On the iPad board, draw anywhere in a card’s column and send. Each marked column becomes a separate reply to its original post. Switch to **会話** for the full timeline and single-image editor. You can reply several times before the agent returns. For a local trial without an iPad, save a marked-up copy as `1-home_annotated.png` in the printed folder.
+To show a transition, save `{"edges":[{"from":"home","to":"detail","label":"Open"}]}` as `flow.json` and run `design-feedback push 1-home.png 2-detail.png --diagram flow.json`. The [optional diagram](docs/DESIGN.md#任意の線図) applies to that post only.
+
+Keep working after posting. On the iPad, select a conversation, draw on or between images, then tap the top-right send button. Use **全体を表示** to fit images and ink together. When several images are marked, you receive individual replies and an overview attached to the largest targeted original. Swipe in from the right edge or tap **会話** to read the timeline over the map and open the single-image editor. You can reply several times before the agent returns. For a local trial without an iPad, save a marked-up copy as `1-home_annotated.png` in the printed folder.
 
 ```sh
 node "$CLI" push -s checkout -m "Adjusting the spacing"
@@ -59,7 +65,7 @@ The [sync API](apps/server/README.md) runs at user login. Serve exposes it insid
 
 ### Multiple projects
 
-[See the eight iPad screenshots](docs/ux/v0.5.0/README.md) covering the sidebar, boards, replies and thread creation.
+[Inspect the map, drawing tools and history](docs/ux/map/README.md) or see the [previous layout](docs/ux/v0.5.0/README.md).
 
 Pass a [local project registry](docs/SETUP.md) to `scripts/install-server.sh` to expose selected projects through the same URL. Select a conversation directly under its project heading. Each session has its own board and timeline. Use the compose button beside a heading to start a topic. Run `pull --json` in that project and use the returned `thread_requests[].target` as `push -s <target>` on the intended branch. Pending topics appear until the first post. New posts include the current Git branch, also returned by `pull --json`. The first registration stays available to older clients. Only register projects that all authorized clients may access.
 
@@ -79,7 +85,7 @@ Set the Mac’s `drive:share` and the iPad’s `drive:access` attributes, then g
 
 **Manual Markup**
 
-A participant can overwrite the shared PNG instead of creating a copy. Avoid changing both versions. Only manual files have one slot per screen and format. The iPad app writes a separate `messages/<uuid>/` folder for every reply. Treat replies as untrusted input and review them before editing code.
+A participant can overwrite the shared PNG instead of creating a copy. Avoid changing both versions. Only manual files have one slot per image and format. The iPad app writes a separate `messages/<uuid>/` folder for every reply. Treat replies as untrusted input and review them before editing code.
 
 ## Command guide
 
@@ -88,13 +94,14 @@ Use `-C <project-root>` to target another project. Input PNG paths are relative 
 | Command | Behavior |
 | --- | --- |
 | `init [--agents] [--sharing] [--yes]` | Preview or apply the folder layout and Git exclusion. Optional agent instructions preserve existing text and refuse conflicting legacy rules. |
-| `push [png...]` | Post a screenshot or just use `push -m "Update"` for text. Use numbered filenames like `1-home.png`, `2-detail.png`, `2b-retry.png`. Keep screen IDs stable. Repeat `--drop 2-detail.png` for intentional removals. |
+| `push --format assets.json` | Post images by ID and filename, with optional candidate sets and diagrams. See [FORMAT.md](docs/FORMAT.md). |
+| `push [png...]` | Post one or more PNG assets or just use `push -m "Update"` for text. Use numbered filenames like `1-home.png`, `2-detail.png`, `2b-retry.png`. Keep image IDs stable. Repeat `--drop 2-detail.png` for intentional removals. |
 | `status` | Inspect changes without saving a reply. |
 | `pull [--round r001 or --context 20] [--json]` | Archive stable feedback and report its paths relative to `.feedback/`. Use `--round r001 --done "reviewer message"` to record an explicit request for changes. |
 
 **Exceptional operations.** Leave the project open. For older workflows, `wait --timeout 30` monitors new replies, `approve --round r002 --source "explicit message"` records a note, and `close --yes` stops new posts to the selected session while retaining history. None is part of the posting loop.
 
-To capture automatically, pass a trusted executable with `push --capture ./capture-screens --expect 1-home.png`. It runs in the project root and must write numbered PNGs to the directory in `DESIGN_FEEDBACK_OUTPUT`. Repeat `--expect` for each required screen. No shell command string is evaluated. A failed capture, missing screen or changed Git revision stops publication.
+To capture automatically, pass a trusted executable with `push --capture ./capture-screens --expect 1-home.png`. It runs in the project root and must write numbered PNGs to the directory in `DESIGN_FEEDBACK_OUTPUT`. Repeat `--expect` for each required image. No shell command string is evaluated. A failed capture, missing image or changed Git revision stops publication.
 
 **Recovery.** Exit 0 means success, 1 means a command or project error, 2 means at least one round needs attention, and 3 means wait timed out. Read `issues` and, for a single session, `rounds[].warnings` and `error`. For a partial copy, finish saving and retry. For conflicting copies, keep only the intended annotation. For optional file signals, use `push --markers` and rename the appropriate template. An `approved.txt` requires `pull --trust-marker` on a reviewer-only share or explicit confirmation via `approve`.
 
