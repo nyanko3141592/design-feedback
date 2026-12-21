@@ -1,0 +1,64 @@
+{
+  "fill": {
+    "automatic-gradient": "extended-srgb:1.00000,0.70196,0.28627,1.00000"
+  },
+  "groups": [
+    {
+      "layers": [
+        {
+          "image-name": "Circle.svg",
+          "name": "Circle"
+        }
+      ],
+      "name": "Circle",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.21
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    },
+    {
+      "layers": [
+        {
+          "image-name": "Photo.svg",
+          "name": "Photo"
+        }
+      ],
+      "name": "Photo",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.06
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    },
+    {
+      "layers": [
+        {
+          "image-name": "Reply.svg",
+          "name": "Reply"
+        }
+      ],
+      "name": "Reply",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.21
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    }
+  ],
+  "supported-platforms": {
+    "circles": [
+      "watchOS"
+    ],
+    "squares": "shared"
+  }
+}
