@@ -1,7 +1,7 @@
 {
   "name": "design-feedback",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Handwritten conversations with coding agents, stored as local files.",
   "license": "MIT",
   "workspaces": [
@@ -15,8 +15,9 @@
   "scripts": {
     "demo": "pnpm build && node scripts/demo.mjs",
     "build": "tsc -b",
-    "test": "pnpm build && node --test tests/*.test.mjs",
-    "design-feedback": "node packages/cli/dist/index.js"
+    "test": "pnpm build && pnpm build:server && node --test tests/*.test.mjs",
+    "design-feedback": "node packages/cli/dist/index.js",
+    "build:server": "cd apps/server && go build -trimpath -o dist/sync-server ."
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

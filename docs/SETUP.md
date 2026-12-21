@@ -1,4 +1,4 @@
-# Mac と iPad のセットアップ — v0.2.0
+# Mac と iPad のセットアップ — v0.2.1
 
 [会話の設計](DESIGN.md) · [機能と試験条件](FEATURES.md) · [iPad アプリ](../apps/ipad/README.md)
 
@@ -6,7 +6,7 @@
 
 ## 1. CLI と再現デモ
 
-Node.js 22 以上と pnpm 10 を用意する。以下はリポジトリのルートから実行する。pnpm がなければ `pnpm` を `npx --yes pnpm@10.28.2` に置き換える。
+Node.js 22 以上と pnpm 10 を用意する。サーバーのビルドと全件テストには Go 1.25 以上も必要。以下はリポジトリのルートから実行する。pnpm がなければ `pnpm` を `npx --yes pnpm@10.28.2` に置き換える。
 
 ```sh
 pnpm install --frozen-lockfile
@@ -22,6 +22,10 @@ pnpm demo
 node scripts/demo.mjs "$HOME/DesignFeedbackDemo"
 PROJECT="$HOME/DesignFeedbackDemo"
 ```
+
+### macOS でのメモリ計測
+
+`pnpm test` の後で `python3 scripts/bench-sync.py` を実行する。ベンチマークは一時フォルダと loopback の空きポートを使い、実際の交換先や Serve 設定を変更しない。1206×2622 の疑似乱数 PNG を GET・POST し、`ps` でサーバー単体の RSS をサンプリングする。続いて 256×256 の PNG 付き投稿を1,000件複製し、`/usr/bin/time -l` で `pull --json` の初回と再実行5回の中央値を計測する。出力は秒と MiB。v0.2.0 と比較するときは旧版を別フォルダに展開し、依存導入・ビルド後にそこから `python3 /path/to/v0.2.1/scripts/bench-sync.py node apps/server/server.mjs` を実行する。
 
 ### シミュレータでの自動往復
 
@@ -49,7 +53,7 @@ node "$CLI" -C "$PROJECT" init --yes
 
 ## 3. Mac の同期 API と Tailscale Serve
 
-同じ Mac ユーザで実行する。Node.js、Python 3、Tailscale CLI が必要。`tailscale serve status --json` で既存サービスを確認し、8787 番が別用途なら上書きしない。API 独自の認証はないため、tailnet の許可を信頼できる端末から Mac の TCP 8787 に絞る。ローカルの他プロセスも API を利用できる。
+同じ Mac ユーザで実行する。Go 1.25 以上、Node.js、Python 3、Tailscale CLI が必要。`tailscale serve status --json` で既存サービスを確認し、8787 番が別用途なら上書きしない。API 独自の認証はないため、tailnet の許可を信頼できる端末から Mac の TCP 8787 に絞る。ローカルの他プロセスも API を利用できる。
 
 ```sh
 scripts/install-server.sh "$PROJECT/.feedback/exchange"
@@ -64,7 +68,7 @@ tailscale serve status --json
 
 [Serve の --bg](https://tailscale.com/docs/reference/tailscale-cli/serve) で端末・Tailscale 再起動後も設定を維持する。8787 の HTTP 転送先が上記 loopback で、Foreground や AllowFunnel に対象設定がないことを確認する。Funnel は有効化しない。HTTP は tailnet の WireGuard 経由で使い、HTTPS 証明書は不要。
 
-**更新と復帰**　スクリプトは Node 実行ファイルと API、pngjs を `~/Library/Application Support/DesignFeedback/` にコピーし、ユーザの LaunchAgent を登録する。起動はログイン後で、プロセス終了時は KeepAlive が再起動する。開発ボリュームの再マウントは不要。VM 移動時はホーム、交換先の絶対パス、Tailscale の端末状態を維持する。移動後は上記の状態表示と2つの GET を再確認する。更新やパス変更時はインストールを再実行する。既存のサービス1件が新しい交換先に切り替わる。端末を作り直した場合は Serve を再設定し、アプリの URL も合わせる。
+**更新と復帰**　スクリプトは Go 標準ライブラリだけで同期 API をビルドし、単体バイナリを `~/Library/Application Support/DesignFeedback/` にコピーし、ユーザの LaunchAgent を登録する。起動はログイン後で、プロセス終了時は KeepAlive が再起動する。開発ボリュームの再マウントは不要。VM 移動時はホーム、交換先の絶対パス、Tailscale の端末状態を維持する。移動後は上記の状態表示と2つの GET を再確認する。更新やパス変更時はインストールを再実行する。既存のサービス1件が新しい交換先に切り替わる。端末を作り直した場合は Serve を再設定し、アプリの URL も合わせる。
 
 **デモ専用の疎通試験**　手順1のデモを配信している場合のみ `node scripts/check-sync.mjs "$HOME/DesignFeedbackDemo" "http://$HOST:8787"` を実行する。投稿と赤丸付きの返信を1件ずつ追加し、同じ返信の再送と pull 2回で新着が1件、0件となることを確認する。デモの未取込返信も取り込むため、本人の送信前に行う。
 

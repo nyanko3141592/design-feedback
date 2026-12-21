@@ -1,7 +1,0 @@
-{
-  "name": "@design-feedback/server",
-  "version": "0.2.0",
-  "private": true,
-  "type": "module",
-  "dependencies": { "pngjs": "^7.0.0" }
-}

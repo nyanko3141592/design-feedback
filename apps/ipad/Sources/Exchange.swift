@@ -346,25 +346,42 @@ actor Exchange {
     }
   }
 
-  func thumbnail(_ item: Picture) async throws -> Data {
-    let data: Data
-    if item.turn.root.isFileURL {
-      data = try access(item.turn.root) {
-        try part(item, "ink.png") ?? read(item.url(item.screen.name))
-      }
-    } else {
-      guard let bytes = try await SyncClient.attachment(item, item.message == nil ? nil : "ink.png")
-      else { throw ExchangeError.invalid }
-      data = bytes
-    }
-    guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-      let image = CGImageSourceCreateThumbnailAtIndex(
-        source, 0,
-        [
-          kCGImageSourceCreateThumbnailFromImageAlways: true,
-          kCGImageSourceThumbnailMaxPixelSize: 620,
-        ] as CFDictionary), let small = UIImage(cgImage: image).pngData()
+  private let previews: NSCache<NSString, CGImage> = {
+    let cache = NSCache<NSString, CGImage>()
+    cache.totalCostLimit = 12 * 1024 * 1024
+    cache.countLimit = 24
+    return cache
+  }()
+
+  static func downsample(_ source: CGImageSource?) throws -> CGImage {
+    guard let source, let image = CGImageSourceCreateThumbnailAtIndex(
+      source, 0, [
+        kCGImageSourceCreateThumbnailFromImageAlways: true,
+        kCGImageSourceThumbnailMaxPixelSize: 620,
+        kCGImageSourceShouldCacheImmediately: true,
+      ] as CFDictionary)
     else { throw ExchangeError.invalid }
-    return small
+    return image
+  }
+
+  func thumbnail(_ item: Picture) async throws -> CGImage {
+    try Task.checkCancellation()
+    let options = [kCGImageSourceShouldCache: false] as CFDictionary
+    if item.turn.root.isFileURL {
+      // Manual Markup can overwrite a folder image without changing its manifest.
+      return try access(item.turn.root) {
+        let bytes = try part(item, "ink.png") ?? read(item.url(item.screen.name))
+        return try Self.downsample(CGImageSourceCreateWithData(bytes as CFData, options))
+      }
+    }
+    let digest = item.message?.files["ink.png"] ?? item.screen.hash
+    let key = (item.turn.root.absoluteString + "/" + digest) as NSString
+    if let hit = previews.object(forKey: key) { return hit }
+    let file = try await SyncClient.previewFile(item, expected: digest)
+    defer { try? fm.removeItem(at: file) }
+    try Task.checkCancellation()
+    let image = try Self.downsample(CGImageSourceCreateWithURL(file as CFURL, options))
+    previews.setObject(image, forKey: key, cost: image.bytesPerRow * image.height)
+    return image
   }
 }

@@ -30,6 +30,7 @@ struct SyncClient {
     config.timeoutIntervalForResource = 90
     config.httpShouldSetCookies = false
     config.urlCache = nil
+    config.httpMaximumConnectionsPerHost = 3
     return URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
   }()
   static var defaultURL: String {
@@ -91,6 +92,38 @@ struct SyncClient {
   static func digest(_ data: Data) -> String {
     SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
   }
+  // Stream to a temporary file. Only a small hash block and the downsampled
+  // preview have to be resident, even when rapidly scrolling past large PNGs.
+  static func previewFile(_ item: Picture, expected: String) async throws -> URL {
+    var url = item.remoteURL
+    if let message = item.message {
+      url = url.appending(path: "messages").appending(component: message.id)
+        .appending(component: "ink.png")
+    } else {
+      url = url.appending(path: "images").appending(component: item.screen.name)
+    }
+    let (file, response) = try await session.download(from: url)
+    do {
+      guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+        throw ExchangeError.unavailable
+      }
+      let input = try FileHandle(forReadingFrom: file)
+      defer { try? input.close() }
+      var hash = SHA256()
+      while let block = try input.read(upToCount: 64 * 1024), !block.isEmpty {
+        try Task.checkCancellation()
+        hash.update(data: block)
+      }
+      guard hash.finalize().map({ String(format: "%02x", $0) }).joined() == expected else {
+        throw ExchangeError.conflict
+      }
+      return file
+    } catch {
+      try? FileManager.default.removeItem(at: file)
+      throw error
+    }
+  }
+
   static func attachment(_ item: Picture, _ name: String? = nil) async throws -> Data? {
     var url = item.remoteURL
     let expected: String

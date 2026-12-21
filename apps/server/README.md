@@ -1,6 +1,6 @@
 # Mac sync API
 
-Run `node apps/server/server.mjs "$PROJECT/.feedback/exchange"` from the repository root after installing dependencies. For persistent operation use the [LaunchAgent and Tailscale Serve instructions](../../docs/SETUP.md). The API binds to `127.0.0.1:47831`. Local processes and permitted tailnet clients have the same access. There is no application login. Never enable Funnel.
+With Go 1.25+ on macOS, run `pnpm build:server` followed by `apps/server/dist/sync-server "$PROJECT/.feedback/exchange"` from the repository root. The executable uses only the Go standard library. For persistent operation use the [LaunchAgent and Tailscale Serve instructions](../../docs/SETUP.md). The API binds to `127.0.0.1:47831`. Local processes and permitted tailnet clients have the same access. There is no application login. Never enable Funnel.
 
 One process serves one exchange directory. There is no separate database. The CLI remains the only publisher of posts. Let `P` be `/v1/posts/<session>/<round>`.
 
@@ -15,3 +15,5 @@ One process serves one exchange directory. There is no separate database. The CL
 POST JSON with `Content-Type: application/json`. Supply `message` with the existing schema 1 fields `schema, id, screen, token, created, files`. Use a UUID, the target screen ID and post token, an ISO timestamp and a map of filenames to SHA-256 hex digests. Supply `attachments` with the same keys and base64 values. The request limit is 130 MiB. Attach a changed original-size `ink.png`, UTF-8 `note.txt` or `voice.m4a`, alone or together. Notes are limited to 1 MiB and other files to 48 MiB each.
 
 The server stages a complete reply before renaming it to `messages/<uuid>/`. A new reply returns 201. Replaying the same ID and content returns 200. A conflicting reply returns 409. Retry interrupted sends with the same UUID. No update, delete, arbitrary file access or read-receipt route is provided. See [the executable example](../../scripts/check-sync.mjs).
+
+GET hashes each requested file before streaming it from the same descriptor. POST decodes Base64 directly to a temporary directory in the target round. PNG validation checks CRCs and inflates scanlines through bounded buffers. Two uploads can run at once. See [setup](../../docs/SETUP.md) for the repeatable RSS benchmark.

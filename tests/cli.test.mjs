@@ -490,3 +490,47 @@ esac
   assert.equal(fs.existsSync(preview.path), true);
   assert.equal(fs.existsSync(file("unexpected")), false);
 });
+
+test("warm pull finds nested late receipts and same-size overwrites with restored mtime", (t) => {
+  const { start, ok, file } = fixture(t);
+  const { path, manifest } = start();
+  ok("push", "-s", "demo", "-m", "newer post");
+  const shared = join(path, "1-home.png");
+  const time = new Date(1700000000000);
+  fs.utimesSync(shared, time, time);
+  const id = randomUUID();
+  const dir = join(path, "messages", id);
+  fs.mkdirSync(dir, { recursive: true });
+  const note = Buffer.from("late");
+  fs.writeFileSync(join(dir, "note.txt"), note);
+  assert.equal(ok("pull").issues[0].pending, 1);
+  const cache = file(
+    ".feedback",
+    "sessions",
+    manifest.session,
+    ".pull-index-v1.json",
+  );
+  assert.ok(JSON.parse(fs.readFileSync(cache)).r001);
+  fs.writeFileSync(
+    join(dir, "message.json"),
+    JSON.stringify({
+      schema: 1,
+      token: manifest.token,
+      id,
+      screen: "home",
+      created: new Date().toISOString(),
+      files: { "note.txt": createHash("sha256").update(note).digest("hex") },
+    }),
+  );
+  const late = ok("pull", "--context", "1");
+  assert.equal(late.new_replies.length, 1);
+  assert.equal(late.conversations[0].turns[0].round, "r001");
+  assert.deepEqual(ok("pull").new_replies, []);
+  const bytes = image(17);
+  assert.equal(bytes.length, fs.statSync(shared).size);
+  fs.writeFileSync(shared, bytes);
+  fs.utimesSync(shared, time, time);
+  assert.equal(ok("pull", "-s", "demo").new_replies.length, 1);
+  fs.writeFileSync(cache, "{");
+  assert.deepEqual(ok("pull").new_replies, []);
+});

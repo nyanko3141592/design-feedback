@@ -29,16 +29,12 @@ if [[ "${DF_DEMO_MODE:-http}" == folder ]]; then
   cp -R "$root/.feedback/exchange" "$(documents)/Documents/exchange"
 else
   cd "$base"
-  node --input-type=module - "$root/.feedback/exchange" "$tmp/port" <<'JS' &
-import {serve} from "./apps/server/server.mjs";
-import {writeFileSync} from "node:fs";
-const server=serve(process.argv[2],0);
-server.on("listening",()=>writeFileSync(process.argv[3],String(server.address().port)));
-JS
+  (cd apps/server && go build -trimpath -o dist/sync-server .)
+  apps/server/dist/sync-server "$root/.feedback/exchange" 0 >"$tmp/port" &
   server_pid=$!
   cd apps/ipad
   for i in {1..50}; do [[ -s "$tmp/port" ]] && break; sleep 0.1; done
-  cp "$tmp/port" "$(documents)/Documents/demo-port"
+  printf "%s" "$(cat "$tmp/port")" >"$(documents)/Documents/demo-port"
 fi
 "${build[@]}" test-without-building
 if [[ -z "$server_pid" ]]; then

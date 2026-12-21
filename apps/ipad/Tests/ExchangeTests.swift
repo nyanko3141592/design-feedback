@@ -1,3 +1,4 @@
+import ImageIO
 import CryptoKit
 import PencilKit
 import XCTest
@@ -5,6 +6,19 @@ import XCTest
 @testable import DesignFeedback
 
 final class ExchangeTests: XCTestCase {
+  @MainActor
+  func testLargePreviewIsDownsampled() throws {
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    let size = CGSize(width: 1206, height: 2622)
+    let png = UIGraphicsImageRenderer(size: size, format: format).pngData { context in
+      context.fill(CGRect(origin: .zero, size: size))
+    }
+    let image = try Exchange.downsample(CGImageSourceCreateWithData(png as CFData, nil))
+    XCTAssertEqual(image.height, 620)
+    XCTAssertEqual(image.width, 285, accuracy: 1)
+  }
+
   func fixture() throws -> (URL, URL, Data) {
     let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let dir = root.appending(path: "demo/r001")

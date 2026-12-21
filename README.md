@@ -8,7 +8,7 @@ Each project has a continuous timeline across branches. The Mac keeps the files.
 
 ## Try a conversation
 
-Use Node.js 22+ and pnpm 10. From this repository, build once.
+Use Node.js 22+ and pnpm 10. Install Go 1.25+ for the Mac sync server, simulator demo and full test suite. From this repository, build once.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -96,6 +96,7 @@ To capture automatically, pass a trusted executable with `push --capture ./captu
 
 ```sh
 pnpm test
+python3 scripts/bench-sync.py  # optional macOS benchmark
 pnpm --silent design-feedback --help
 ```
 

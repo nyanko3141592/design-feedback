@@ -12,7 +12,13 @@ import {
   agentMessage,
 } from "./review.js";
 export { init, session, sessions, revision } from "./project.js";
-export { manifest, inspect, conversation, projectHistory } from "./review.js";
+export {
+  pullRounds,
+  manifest,
+  inspect,
+  conversation,
+  projectHistory,
+} from "./review.js";
 export { projectRoot, check } from "./files.js";
 
 interface Push {

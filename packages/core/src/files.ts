@@ -28,7 +28,7 @@ export function directory(path: string, create = false) {
   );
   return path;
 }
-export function read(path: string, max = 48 * 1024 * 1024) {
+function withFile<T>(path: string, max: number, body: (fd: number) => T) {
   const info = stat(path);
   check(
     info && info.isFile() && info.nlink === 1 && info.size <= max,
@@ -41,10 +41,30 @@ export function read(path: string, max = 48 * 1024 * 1024) {
       actual.ino === info.ino && actual.dev === info.dev,
       "読み取り中に変更されました: " + path,
     );
-    return fs.readFileSync(fd);
+    return body(fd);
   } finally {
     fs.closeSync(fd);
   }
+}
+export function read(path: string, max = 48 * 1024 * 1024) {
+  return withFile(path, max, (fd) => fs.readFileSync(fd));
+}
+// The first stability pass needs only the content digest of binary files.
+const block = Buffer.allocUnsafe(128 * 1024);
+export function digestFile(path: string) {
+  const limit = 48 * 1024 * 1024;
+  return withFile(path, limit, (fd) => {
+    const h = createHash("sha256");
+    let length = 0;
+    for (;;) {
+      const n = fs.readSync(fd, block, 0, block.length, null);
+      if (!n) break;
+      length += n;
+      check(length <= limit, "読み取り中に上限を超えました: " + path);
+      h.update(block.subarray(0, n));
+    }
+    return { length, digest: h.digest("hex") };
+  });
 }
 export function json<T>(file: string): T {
   return JSON.parse(read(file).toString());

@@ -417,8 +417,10 @@ struct PreviewTile: View {
     .task(id: item.turn.root.absoluteString + item.id + item.turn.replyVersion) {
       do {
         if item.message == nil || item.message?.files["ink.png"] != nil {
-          image = UIImage(data: try await exchange.thumbnail(item))
-          failed = image == nil
+          let preview = try await exchange.thumbnail(item)
+          try Task.checkCancellation()
+          image = UIImage(cgImage: preview)
+          failed = false
         }
         if item.message != nil {
           let details = try await exchange.summary(item)
@@ -428,7 +430,8 @@ struct PreviewTile: View {
           note = ""
           hasAudio = false
         }
-      } catch { failed = true }
+      } catch { if !Task.isCancelled { failed = true } }
     }
+    .onDisappear { image = nil }
   }
 }

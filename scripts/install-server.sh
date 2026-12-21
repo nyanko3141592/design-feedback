@@ -10,19 +10,15 @@ label=org.design-feedback.sync
 domain="gui/$(id -u)"
 home="$HOME/Library/Application Support/DesignFeedback"
 plist="$HOME/Library/LaunchAgents/$label.plist"
-mkdir -p "$home/node_modules" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs/DesignFeedback"
-pkg=$(node -p 'require("node:path").dirname(require.resolve("pngjs/package.json"))')
-ditto "$pkg" "$home/node_modules/pngjs"
-install -m 600 server.mjs "$home/server.mjs"
-# Copy the executable as well so an unmounted development volume cannot break startup.
-install -m 700 "$(node -p 'process.execPath')" "$home/node.next"
-"$home/node.next" --version
-mv -f "$home/node.next" "$home/node"
+mkdir -p "$home" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs/DesignFeedback"
+go build -trimpath -o dist/sync-server .
+install -m 700 dist/sync-server "$home/sync-server.next"
+mv -f "$home/sync-server.next" "$home/sync-server"
 python3 - "$label" "$home" "$root" "$plist" <<'PY'
 import pathlib, plistlib,sys
 label,home,root,plist=sys.argv[1:]
 logs=pathlib.Path.home()/"Library/Logs/DesignFeedback"
-cfg=dict(Label=label,ProgramArguments=[home+"/node",home+"/server.mjs",root,"47831"],
+cfg=dict(Label=label,ProgramArguments=[home+"/sync-server",root,"47831"],
          RunAtLoad=True,KeepAlive=True,ThrottleInterval=10,
          StandardOutPath=str(logs/"sync.log"),StandardErrorPath=str(logs/"sync.err"))
 pathlib.Path(plist).write_bytes(plistlib.dumps(cfg))
@@ -32,6 +28,11 @@ if launchctl print "$domain/$label" >/dev/null 2>&1; then
   launchctl bootout "$domain/$label"
 fi
 launchctl enable "$domain/$label"
-launchctl bootstrap "$domain" "$plist"
+# bootout can return before launchd releases the previous service label.
+for attempt in {1..10}; do
+  if error=$(launchctl bootstrap "$domain" "$plist" 2>&1); then break; fi
+  if [[ "$attempt" == 10 ]]; then echo "$error" >&2; exit 1; fi
+  sleep 0.3
+done
 curl --noproxy '*' --retry 8 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:47831/v1/timeline -o /dev/null
 echo "Ready: http://127.0.0.1:47831/v1/timeline"

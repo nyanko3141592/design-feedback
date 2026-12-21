@@ -8,7 +8,10 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { PNG } from "pngjs";
-import { serve } from "../apps/server/server.mjs";
+import { spawn, spawnSync } from "node:child_process";
+const binary = fileURLToPath(
+  new URL("../apps/server/dist/sync-server", import.meta.url),
+);
 
 function png(value, width = 10) {
   const image = new PNG({ width, height: 12 });
@@ -32,15 +35,18 @@ async function fixture(t) {
   fs.writeFileSync(join(root, "1-page.png"), original);
   const { path, manifest } = run("push", "1-page.png");
   const exchange = join(root, ".feedback", "exchange");
-  const server = serve(exchange, 0);
-  await once(server, "listening");
+  const server = spawn(binary, [exchange, "0"], {
+    stdio: ["ignore", "pipe", "inherit"],
+  });
   t.after(() => {
-    server.close();
+    server.kill();
     fs.rmSync(root, { recursive: true, force: true });
   });
-  assert.equal(server.address().address, "127.0.0.1");
+  const [line] = await once(server.stdout, "data");
+  const port = Number(line);
+  assert.ok(port > 0);
   const get = (suffix, opts) =>
-    fetch("http://127.0.0.1:" + server.address().port + suffix, opts);
+    fetch("http://127.0.0.1:" + port + suffix, opts);
   const route = "/v1/posts/" + manifest.session + "/" + manifest.round;
   const send = (body) =>
     get(route + "/messages", {
@@ -129,7 +135,7 @@ test("bad attachments and stale messages cannot produce a partial reply", async 
 
 test("only declared exchange files can be read and replies cannot follow a link", async (t) => {
   const { path, root, route, get, payload, send } = await fixture(t);
-  assert.throws(() => serve(root, 0));
+  assert.equal(spawnSync(binary, [root, "0"], { timeout: 2000 }).status, 1);
   for (const suffix of [
     "/",
     "/v1/sessions",
@@ -156,4 +162,30 @@ test("only declared exchange files can be read and replies cannot follow a link"
   assert.equal((await get(route + "/images/1-page.png")).status, 409);
   const feed = await (await get("/v1/timeline")).json();
   assert.equal(feed.skipped, 1);
+});
+
+test("streaming upload accepts escaped slashes and metadata last, cleans up broken streams", async (t) => {
+  const { path, route, get, payload, send } = await fixture(t);
+  const pngData = png(255);
+  const bad = Buffer.from(pngData);
+  bad[bad.length - 1] ^= 1;
+  assert.equal((await send(payload({ "ink.png": bad }))).status, 400);
+  const { message, attachments } = payload({
+    "ink.png": pngData,
+    "note.txt": Buffer.from("late"),
+  });
+  const json = JSON.stringify({ attachments, message }).replaceAll("/", "\\/");
+  const raw = (body) =>
+    get(route + "/messages", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body,
+    });
+  assert.equal((await raw(json.slice(0, 60))).status, 400);
+  assert.ok(!fs.readdirSync(path).some((n) => n.startsWith(".upload-")));
+  assert.equal((await raw(json)).status, 201);
+  assert.deepEqual(
+    fs.readFileSync(join(path, "messages", message.id, "ink.png")),
+    pngData,
+  );
 });

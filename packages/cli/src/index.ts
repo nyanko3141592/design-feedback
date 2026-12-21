@@ -12,6 +12,7 @@ import {
   projectHistory,
   manifest,
   inspect,
+  pullRounds,
   close,
   check,
 } from "@design-feedback/core";
@@ -21,7 +22,7 @@ const app = new Command()
   .helpOption("-h, --help", "使い方を表示")
   .helpCommand("help [command]", "コマンドの使い方を表示")
   .name("design-feedback")
-  .version("0.1.0")
+  .version("0.2.1")
   .description(
     "会話に入り込んで、画像でフィードバックする。投稿後も作業を続けられます。",
   )
@@ -117,56 +118,57 @@ function describe(
 ) {
   const thread = { ...conversation(s, rounds), project_id: s.projectId };
   const lines = new Map<string, string>();
-  thread.turns.forEach((post, n) => {
-    const r = rounds[n]!;
-    for (const reply of post.replies) {
-      if (reply.id)
-        lines.set(
-          reply.id,
-          [
-            (reply.screens.some((i) => i.annotated)
-              ? "あなた · 画像メッセージ → "
-              : "あなた → ") +
-              s.target +
-              " / " +
-              post.round +
-              "「" +
-              post.message +
-              "」 · " +
-              reply.id,
-            ...reply.screens.flatMap((i) => [
-              ...(i.annotated
-                ? ["    手書き " + i.id + " → " + i.annotated]
-                : []),
-              ...i.comments.map((text) => "    " + i.id + " · " + text),
-              ...i.audio.map((path) => "    音声 " + i.id + " → " + path),
-            ]),
-          ].join("\n"),
-        );
-    }
-    lines.set(
-      post.session + "/" + post.round,
-      [
-        post.author +
-          " · " +
-          s.target +
-          " / " +
-          post.round +
-          " · " +
-          post.title +
-          " — " +
-          post.message,
-        "対象版: " + post.branch + " · " + post.revision,
-        ...post.images.map((i) => "  " + i.caption + " · " + i.original),
-        ...(showStatus
-          ? [{ unseen: "未見", seen: "見た", feedback: "返信あり" }[r.state]]
-          : []),
-        ...(r.pending ? ["  未取込 " + r.pending] : []),
-        ...(r.decision ? ["  メモ " + r.decision] : []),
-        ...r.warnings.map((w) => "  確認: " + w),
-      ].join("\n"),
-    );
-  });
+  if (!options().json)
+    thread.turns.forEach((post, n) => {
+      const r = rounds[n]!;
+      for (const reply of post.replies) {
+        if (reply.id)
+          lines.set(
+            reply.id,
+            [
+              (reply.screens.some((i) => i.annotated)
+                ? "あなた · 画像メッセージ → "
+                : "あなた → ") +
+                s.target +
+                " / " +
+                post.round +
+                "「" +
+                post.message +
+                "」 · " +
+                reply.id,
+              ...reply.screens.flatMap((i) => [
+                ...(i.annotated
+                  ? ["    手書き " + i.id + " → " + i.annotated]
+                  : []),
+                ...i.comments.map((text) => "    " + i.id + " · " + text),
+                ...i.audio.map((path) => "    音声 " + i.id + " → " + path),
+              ]),
+            ].join("\n"),
+          );
+      }
+      lines.set(
+        post.session + "/" + post.round,
+        [
+          post.author +
+            " · " +
+            s.target +
+            " / " +
+            post.round +
+            " · " +
+            post.title +
+            " — " +
+            post.message,
+          "対象版: " + post.branch + " · " + post.revision,
+          ...post.images.map((i) => "  " + i.caption + " · " + i.original),
+          ...(showStatus
+            ? [{ unseen: "未見", seen: "見た", feedback: "返信あり" }[r.state]]
+            : []),
+          ...(r.pending ? ["  未取込 " + r.pending] : []),
+          ...(r.decision ? ["  メモ " + r.decision] : []),
+          ...r.warnings.map((w) => "  確認: " + w),
+        ].join("\n"),
+      );
+    });
   const fresh = rounds.flatMap((r) => r.new_ids ?? []);
   if (rounds.some((r) => r.error)) process.exitCode = 2;
   return {
@@ -216,7 +218,7 @@ function report(all: Report[], limit?: number) {
   );
   const lines = new Map(all.flatMap((o) => [...o.lines]));
   const visible =
-    only || conversations.length || issues.length
+    !options().json && (only || conversations.length || issues.length)
       ? timeline.map(
           (t) =>
             t.created +
@@ -304,9 +306,7 @@ for (const [name, description] of [
     ) {
       const all: Report[] = [];
       for (const s of sessions(root())) {
-        const rounds: Result[] = [];
-        for (const id of s.ids)
-          rounds.push(await inspect(s, manifest(s, id), { record: true }));
+        const rounds = await pullRounds(s);
         all.push(describe(rounds, s));
       }
       report(all, limit);
@@ -345,17 +345,20 @@ for (const [name, description] of [
         active.id === s.id,
         "待機中にブランチが変わりました。対象を確認してください。",
       );
-      const results: Result[] = [];
-      for (const id of opts.round ? [opts.round] : active.ids) {
-        const m = manifest(active, id);
-        results.push(
-          await inspect(active, m, {
-            record: name !== "status",
-            manual,
-            trustMarker: opts.trustMarker,
-          }),
-        );
-      }
+      const indexed =
+        name === "pull" && !opts.round && !manual && !opts.trustMarker;
+      const results: Result[] = indexed ? await pullRounds(active) : [];
+      if (!indexed)
+        for (const id of opts.round ? [opts.round] : active.ids) {
+          const m = manifest(active, id);
+          results.push(
+            await inspect(active, m, {
+              record: name !== "status",
+              manual,
+              trustMarker: opts.trustMarker,
+            }),
+          );
+        }
       if (
         name !== "wait" ||
         active.closed ||

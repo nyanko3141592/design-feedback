@@ -40,6 +40,9 @@ final class Voice: ObservableObject {
     player?.stop()
     try? FileManager.default.removeItem(at: path)
     if recorder != nil { try? AVAudioSession.sharedInstance().setActive(false) }
+    recorder = nil
+    player = nil
+    data = nil
   }
   enum VoiceError: LocalizedError {
     case denied, failed
@@ -179,7 +182,13 @@ struct Editor: View {
       }
     }
     .task { await load() }
-    .onDisappear { voice.cancel() }
+    .onDisappear {
+      voice.cancel()
+      baseline = nil
+      image = nil
+      sketch.canvas.drawing = PKDrawing()
+      sketch.canvas.undoManager?.removeAllActions()
+    }
   }
   var controls: some View {
     ScrollView(.horizontal, showsIndicators: false) {
@@ -222,6 +231,7 @@ struct Editor: View {
         picture.size.width == CGFloat(item.screen.width),
         picture.size.height == CGFloat(item.screen.height)
       else { throw ExchangeError.invalid }
+      try Task.checkCancellation()
       baseline = result
 
       image = picture

@@ -5,6 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import {
   check,
   directory,
+  digestFile,
   hash,
   json,
   png,
@@ -117,13 +118,14 @@ function committed(s: Context, m: Manifest) {
   return { ...json<Reply>(file), closed: s.closed, fresh: false };
 }
 interface Entry {
-  data: Buffer;
+  data?: Buffer;
+  length: number;
   digest: string;
   mtime: number;
 }
 const marked = (name: string) => name.replace(/\.png$/, "_annotated.png");
 const stem = (img: Image) => img.name.slice(0, -4);
-function snapshot(s: Context, m: Manifest) {
+function snapshot(s: Context, m: Manifest, probe = false) {
   const dir = directory(join(directory(s.shared), m.round));
   const entries = new Map<string, Entry>();
   const known = new Set([
@@ -155,21 +157,28 @@ function snapshot(s: Context, m: Manifest) {
       continue;
     check(known.has(name), "未対応の添付を確認してください: " + name);
     const path = join(dir, name),
-      data = read(path, name.endsWith(".txt") ? 1024 * 1024 : undefined);
-    total += data.length;
+      data =
+        probe && /\.(png|m4a)$/.test(name)
+          ? undefined
+          : read(path, name.endsWith(".txt") ? 1024 * 1024 : undefined);
+    const { length, digest } = data
+      ? { length: data.length, digest: hash(data) }
+      : digestFile(path);
+    total += length;
     check(
       total <= 128 * 1024 * 1024,
       "1回の添付は合計128 MiB以内にしてください。",
     );
     entries.set(name, {
       data,
-      digest: hash(data),
+      digest,
+      length,
       mtime: fs.lstatSync(path).mtimeMs,
     });
   }
   const metadata = entries.get("round.json");
   check(
-    metadata && JSON.parse(metadata.data.toString()).token === m.token,
+    metadata?.data && JSON.parse(metadata.data.toString()).token === m.token,
     "別の回の round.json、またはファイル不足です。",
   );
   const content = [...entries]
@@ -183,7 +192,7 @@ function snapshot(s: Context, m: Manifest) {
           "done-template.txt",
         ].includes(name),
     )
-    .map(([name, e]) => [name, e.digest, e.data.length]);
+    .map(([name, e]) => [name, e.digest, e.length]);
   return {
     entries,
     fingerprint: hash(JSON.stringify(content)),
@@ -193,11 +202,65 @@ function snapshot(s: Context, m: Manifest) {
     ]),
   };
 }
+// Index only verified, untouched rounds. Never cache a message directory,
+// a reply, or an error. In particular a nested write need not touch its parent.
+type Index = Record<string, string>;
+const manifests = new WeakMap<Reply, Manifest>();
+function signature(s: Context, m: Manifest) {
+  const dir = directory(join(directory(s.shared), m.round));
+  const state = [m.token];
+  for (const name of fs.readdirSync(dir).sort()) {
+    if (name === "messages") continue;
+    const st = fs.lstatSync(join(dir, name), { bigint: true });
+    if (!st.isFile() || st.nlink !== 1n || st.ctimeNs <= 0n) return;
+    state.push(
+      name,
+      String(st.dev),
+      String(st.ino),
+      String(st.size),
+      String(st.mtimeNs),
+      String(st.ctimeNs),
+    );
+  }
+  return hash(JSON.stringify(state));
+}
+
+export async function pullRounds(s: Context) {
+  const file = join(s.folder, ".pull-index-v1.json");
+  let previous: Index = {};
+  try {
+    const stored = json<Index>(file);
+    if (stored && typeof stored === "object") previous = stored;
+  } catch {
+    /* A missing or interrupted index is a cache miss. */
+  }
+  const next: Index = {};
+  const results: Reply[] = [];
+  for (const id of s.ids) {
+    const m = manifest(s, id);
+    results.push(
+      await inspect(s, m, { record: true, index: { previous, next } }),
+    );
+  }
+  if (JSON.stringify(previous) !== JSON.stringify(next)) {
+    try {
+      write(file, next);
+    } catch {
+      /* Archival does not depend on the index. */
+    }
+  }
+  return results;
+}
 type Request = { decision: Decision; source: string; round: string };
 async function inspectFlat(
   s: Context,
   m: Manifest,
-  options: { record?: boolean; manual?: Request; trustMarker?: boolean } = {},
+  options: {
+    record?: boolean;
+    manual?: Request;
+    trustMarker?: boolean;
+    index?: { previous: Index; next: Index };
+  } = {},
 ): Promise<Reply> {
   const old = committed(s, m);
   const result = empty(s, m);
@@ -213,8 +276,20 @@ async function inspectFlat(
   try {
     if (old && (!stat(s.shared) || !stat(join(directory(s.shared), m.round))))
       return old;
+    let key: string | undefined;
+    if (options.index && !old) {
+      try {
+        key = signature(s, m);
+      } catch {
+        /* Use the normal diagnostics below. */
+      }
+      if (key && options.index.previous[m.round] === key) {
+        options.index.next[m.round] = key;
+        return result;
+      }
+    }
     // Do not hold two copies of an entire round during the stability check.
-    const first = snapshot(s, m);
+    const first = snapshot(s, m, true);
     if (
       old &&
       old.fingerprint === first.fingerprint &&
@@ -246,10 +321,12 @@ async function inspectFlat(
       const seen = first.entries.get("seen.txt");
       if (seen) {
         check(
-          seen.data.toString().trim() === m.token,
+          seen.data?.toString().trim() === m.token,
           "seen.txt の対象が異なります。",
         );
         result.state = "seen";
+      } else if (options.index && key && signature(s, m) === key) {
+        options.index.next[m.round] = key;
       }
       return result;
     }
@@ -275,7 +352,7 @@ async function inspectFlat(
       );
       if (changed || separate) {
         const name = changed ? img.name : marked(img.name);
-        const data = current.entries.get(name)!.data;
+        const data = current.entries.get(name)!.data!;
         const { width, height } = png(data, name);
         check(
           width === img.width && height === img.height,
@@ -315,7 +392,7 @@ async function inspectFlat(
     const marker = approved ? "approved" : done ? "changes_requested" : null;
     if (marker)
       check(
-        (approved ?? done)!.data.toString() === stamp(m, marker),
+        (approved ?? done)!.data?.toString() === stamp(m, marker),
         "別の回または不正な判定ファイルです。正しいテンプレートを使用してください。",
       );
     if (manual && marker)
@@ -326,7 +403,7 @@ async function inspectFlat(
     const seen = current.entries.get("seen.txt");
     if (seen)
       check(
-        seen.data.toString().trim() === m.token,
+        seen.data?.toString().trim() === m.token,
         "seen.txt の対象が異なります。",
       );
     let decision = manual?.decision ?? marker;
@@ -422,6 +499,7 @@ export async function inspect(
   options: Parameters<typeof inspectFlat>[2] = {},
 ): Promise<Reply> {
   const result = await inspectFlat(s, m, options);
+  manifests.set(result, m);
   result.new_ids =
     result.fresh &&
     result.reply_id &&
@@ -451,7 +529,7 @@ export async function inspect(
 // A late reply belongs to the post it was drawn on, even if a newer post exists.
 export function conversation(s: Context, results: Reply[]) {
   const turns = results.map((result) => {
-    const m = manifest(s, result.round);
+    const m = manifests.get(result) ?? manifest(s, result.round);
     const folder = join(s.rounds, m.round, "replies");
     const replies = stat(folder)
       ? fs
