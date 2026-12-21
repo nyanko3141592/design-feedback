@@ -1,7 +1,7 @@
 {
   "name": "design-feedback",
   "private": true,
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Handwritten conversations with coding agents, stored as local files.",
   "license": "MIT",
   "workspaces": [

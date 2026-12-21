@@ -1,6 +1,6 @@
 # design-feedback — 会話に入り込んで、画像でフィードバックする
 
-2026-12-21 v0.5.0 ｜ [nyanko3141592/design-feedback](https://github.com/nyanko3141592/design-feedback) ｜ MIT
+2026-12-21 v0.5.1 ｜ [nyanko3141592/design-feedback](https://github.com/nyanko3141592/design-feedback) ｜ MIT
 
 ## コアコンセプト
 

@@ -1,4 +1,4 @@
-# Mac と iPad のセットアップ — v0.5.0
+# Mac と iPad のセットアップ — v0.5.1
 
 [会話の設計](DESIGN.md) · [機能と試験条件](FEATURES.md) · [iPad アプリ](../apps/ipad/README.md)
 
@@ -35,7 +35,7 @@ macOS、Xcode、XcodeGen、iOS 26.4 Simulator ランタイムを使用する。�
 scripts/demo-ipad.sh
 ```
 
-専用の一時 iPad を作り、架空の会話を Debug アプリに渡す。Design Feedback Demo と Fieldnotes を切り替え、main と feature/compact の投稿を比較し、後者に返信する。実際の6画面をテスト結果から書き出し、保存先を Screenshots 行に出力する。続いてデモのボード上の2枚の下に別々の線を描いてまとめて送り、会話の単一画像でも送信する。pull 後に2件の返信先・画像下部の赤い描線・元の青いボタン位置、個別返信1件を検査する。既定は一時的な localhost API 経由。代替のフォルダ経由は `DF_DEMO_MODE=folder scripts/demo-ipad.sh` で試せる。Mac で `pull` を2回行い、画素差、寸法、返信先、重複なしを検査する。成功時は `PASS · CLI → iPad Simulator → PencilKit → CLI` を表示する。試験用端末だけを終了・削除し、ログと画像は表示された一時フォルダに残す。既存のシミュレータや実機にはインストールしない。実機の Apple Pencil 操作は手順5で行う。
+専用の一時 iPad を作り、架空の会話を Debug アプリに渡す。Design Feedback Demo と Fieldnotes を切り替え、main と feature/compact の投稿を比較し、後者に返信する。操作ごとのスクリーンショットをテスト結果から書き出し、保存先を Screenshots 行に出力する。続いてデモのボード上の2枚の下に別々の線を描いてまとめて送り、会話の単一画像でも送信する。pull 後に2枚の個別返信と全体図、単一画像への返信を確認する。グリッドの表示切替と書き出し時の白地、描画前後の全体表示ボタンの位置、時系列の開閉も検査する。既定は一時的な localhost API 経由。代替のフォルダ経由は `DF_DEMO_MODE=folder scripts/demo-ipad.sh` で試せる。Mac で `pull` を2回行い、画素差、寸法、返信先、重複なしを検査する。成功時は `PASS · CLI → iPad Simulator → PencilKit → CLI` を表示する。試験用端末だけを終了・削除し、ログと画像は表示された一時フォルダに残す。既存のシミュレータや実機にはインストールしない。実機の Apple Pencil 操作は手順5で行う。
 
 ## 2. 対象プロジェクトと共有境界
 
