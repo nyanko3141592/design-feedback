@@ -26,7 +26,7 @@ var (
 	sessionRE = regexp.MustCompile("^[a-z0-9][a-z0-9_-]{0,79}-[a-f0-9]{12}$")
 	roundRE   = regexp.MustCompile("^r[0-9]{3,}$")
 	uuidRE    = regexp.MustCompile("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
-	imageRE   = regexp.MustCompile("^[1-9][0-9]*[a-z]?-[a-z0-9][a-z0-9_-]*[.]png$")
+	imageRE   = regexp.MustCompile("^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*[.]png$")
 )
 
 func part(s string) bool { return s == "ink.png" || s == "note.txt" || s == "voice.m4a" }
@@ -37,10 +37,11 @@ type image struct {
 }
 
 type post struct {
-	Schema                         int
-	Session, Round, Token, Created string
-	Project                        struct{ ID string }
-	Images                         []image
+	Schema                int
+	Session, Round, Token string
+	Created               json.RawMessage
+	Project               struct{ ID string }
+	Images                []image
 }
 
 type message struct {
@@ -131,13 +132,12 @@ func (s *service) readPost(session, round string) (post, json.RawMessage, int) {
 	if e != nil {
 		return p, nil, 404
 	}
-	if json.Unmarshal(data, &p) != nil || p.Schema != 1 || p.Session != session || p.Round != round || p.Token == "" || p.Project.ID == "" || (s.projectID != "" && p.Project.ID != s.projectID) || p.Images == nil {
+	if json.Unmarshal(data, &p) != nil {
 		return p, nil, 409
 	}
-	for _, i := range p.Images {
-		if !imageRE.MatchString(i.Name) || i.ID == "" || !s.regular(dir+"/"+i.Name) {
-			return p, nil, 409
-		}
+	data, ok := s.complete(&p, data, session, round)
+	if !ok {
+		return p, nil, 409
 	}
 	return p, data, 200
 }
@@ -179,7 +179,9 @@ func (s *service) receipt(p post, id string) (message, int) {
 }
 
 func (s *service) describe(p post, raw json.RawMessage) (entry, int) {
-	v := entry{Post: raw, Messages: []message{}, created: p.Created}
+	v := entry{Post: raw, Messages: []message{}}
+	// An unsupported timestamp must not suppress an image.
+	_ = json.Unmarshal(p.Created, &v.created)
 	names, e := s.list(p.folder() + "/messages")
 	if e != nil && !errors.Is(e, os.ErrNotExist) {
 		return v, 404

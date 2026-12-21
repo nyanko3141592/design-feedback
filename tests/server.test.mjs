@@ -279,3 +279,29 @@ test("iPad topics survive retries and disappear from pull after the first post",
   assert.equal(run("pull").thread_requests, undefined);
   assert.deepEqual(await (await get(route)).json(), [topic]);
 });
+
+test("sparse post derives PNG facts, remains readable and accepts replies", async (t) => {
+  const { path, original, get, route, send, payload } = await fixture(t);
+  const file = join(path, "round.json");
+  const minimal = {
+    images: [{ id: "page", name: "icon.png" }],
+    future: [1, 2],
+    created: { futureClock: 1 },
+  };
+  fs.renameSync(join(path, "1-page.png"), join(path, "icon.png"));
+  fs.writeFileSync(file, JSON.stringify(minimal));
+  const { post } = await (await get(route)).json();
+  assert.equal(post.images[0].hash, digest(original));
+  assert.equal(post.images[0].width, 10);
+  assert.equal(post.images[0].height, 12);
+  assert.equal((await get(route + "/images/icon.png")).status, 200);
+  const body = payload();
+  body.message.token = post.token;
+  assert.equal((await send(body)).status, 201);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)), minimal);
+  fs.writeFileSync(
+    file,
+    JSON.stringify({ images: [...minimal.images, ...minimal.images] }),
+  );
+  assert.equal((await get(route)).status, 409);
+});
