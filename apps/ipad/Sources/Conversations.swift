@@ -530,13 +530,15 @@ struct TurnCard: View {
       }
       if !turn.post.images.isEmpty {
         ScrollView(.horizontal, showsIndicators: false) {
-          LazyHStack(alignment: .top, spacing: 16) {
+          LazyHStack(alignment: .top, spacing: 12) {
             ForEach(turn.post.images) { screen in
               let item = Picture(turn: turn, screen: screen)
               Button {
                 open(item)
               } label: {
-                PreviewTile(item: item, exchange: exchange)
+                PreviewTile(
+                  item: item, exchange: exchange, panelWidth: turn.post.images.count > 1 ? 152 : 200
+                )
               }.buttonStyle(.plain).accessibilityHint("画像を開き、描き込んで会話に参加します")
                 .accessibilityIdentifier(
                   "post-" + turn.post.round + "-" + screen.id)
@@ -579,7 +581,7 @@ struct ReplyCard: View {
         Button {
           open(item)
         } label: {
-          PreviewTile(item: item, exchange: exchange)
+          PreviewTile(item: item, exchange: exchange, panelWidth: 200)
         }
         .buttonStyle(.plain).padding(12).background(
           .indigo.opacity(0.09), in: .rect(cornerRadius: 18)
@@ -593,6 +595,14 @@ struct ReplyCard: View {
 struct PreviewTile: View {
   let item: Picture
   let exchange: Exchange
+  // Only timeline previews adapt. The read-only history keeps its existing sizing.
+  var panelWidth: CGFloat? = nil
+  private var tileWidth: CGFloat { panelWidth ?? 220 }
+  private var tileHeight: CGFloat {
+    guard let width = panelWidth else { return 384 }
+    let ratio = CGFloat(item.screen.height) / CGFloat(max(1, item.screen.width))
+    return min(width * 1.55, max(88, (width - 16) * ratio + 16))
+  }
   @State private var image: UIImage?
   @State private var failed = false
   @State private var note = ""
@@ -610,20 +620,20 @@ struct PreviewTile: View {
           } else {
             ProgressView()
           }
-        }.frame(width: 220, height: 384)
+        }.frame(width: tileWidth, height: tileHeight)
       }
       HStack {
-        Text(item.screen.caption).font(.headline).lineLimit(1)
+        Text(item.screen.caption).font(.headline).lineLimit(panelWidth == nil ? 1 : 2)
         Spacer()
         if item.message != nil {
           Image(systemName: "pencil.circle.fill").foregroundStyle(.indigo)
         } else {
-          Text(item.screen.change).font(.caption).foregroundStyle(.secondary)
+          Text(item.screen.change).font(.caption).foregroundStyle(.secondary).fixedSize()
         }
-      }.frame(width: 220)
+      }.frame(width: tileWidth)
       if !note.isEmpty {
         Text(note).font(.callout).multilineTextAlignment(.leading)
-          .frame(width: 200, alignment: .leading).padding(10).background(
+          .frame(width: tileWidth - 20, alignment: .leading).padding(10).background(
             .indigo.opacity(0.1), in: .rect(cornerRadius: 12))
       }
       if hasAudio { Label("音声メモ", systemImage: "waveform").font(.caption).foregroundStyle(.indigo) }

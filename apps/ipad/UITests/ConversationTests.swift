@@ -104,6 +104,12 @@ final class ConversationTests: XCTestCase {
     XCTAssertFalse(app.staticTexts["post-message-feature/compact"].exists)
     XCTAssertEqual(canvas.frame, boardFrame)
     XCTAssertTrue(app.buttons["board-send"].isEnabled)
+    let first = app.buttons["post-r001-route"].frame
+    let second = app.buttons["post-r001-icon-12"].frame
+    XCTAssertLessThanOrEqual(second.maxX, app.frame.maxX)
+    XCTAssertLessThan(first.maxX, second.minX)
+    XCTAssertLessThan(second.height, first.height)
+    print("Timeline tiles", first, second)
     capture("18-panel")
     app.buttons["timeline-close"].tap()
     XCTAssertTrue(app.buttons["timeline-close"].waitForNonExistence(timeout: 4))
@@ -152,6 +158,8 @@ final class ConversationTests: XCTestCase {
     canvas.pinch(withScale: 1.6, velocity: 2)
     canvas.swipeUp()
     app.buttons["board-fit"].tap()
+    let fitFrame = app.buttons["board-fit"].frame
+    print("Map and Fit", canvas.frame, fitFrame)
     capture("09-fit")
     for name in ["16-hidden", "17-visible"] {
       app.buttons["board-more"].tap()
@@ -170,11 +178,14 @@ final class ConversationTests: XCTestCase {
     }
     XCTAssertTrue(send.isEnabled)
     XCTAssertTrue(send.label.contains("2"))
+    XCTAssertEqual(app.buttons["board-fit"].frame, fitFrame)
     capture("10-writing")
     app.buttons["board-fit"].tap()
     capture("13-fit-ink")
     send.tap()
     XCTAssertFalse(send.isEnabled)
+    XCTAssertEqual(app.buttons["board-fit"].frame, fitFrame)
+    capture("20-sent")
   }
 
   @MainActor func testSendImage() throws {

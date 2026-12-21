@@ -524,24 +524,28 @@ struct BoardView: View {
       } label: {
         HStack(spacing: 5) {
           if session.busy {
-            ProgressView()
+            ProgressView().tint(.white)
+            if !narrow { Text("送信中") }
           } else if session.feedback != nil {
             Image(systemName: "checkmark")
+            if !narrow { Text("送信済み") }
           } else {
             Image(systemName: "paperplane.fill")
             if !narrow {
               Text(
                 session.groupTarget != nil
                   ? "セットに送信" : session.targets.isEmpty ? "送信" : "\(session.targets.count)枚を送る"
-              ).font(
-                .subheadline.bold())
+              )
             }
           }
         }.foregroundStyle(
           session.targets.isEmpty && session.feedback == nil
             ? Color(uiColor: .secondaryLabel) : .white
         )
-        .padding(.horizontal, narrow ? 10 : 16).frame(minWidth: 38, minHeight: 38)
+        // Keep Fit and the tools in place when the target count changes.
+        .font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.75)
+        .padding(.horizontal, narrow ? 6 : 10)
+        .frame(width: narrow ? 44 : 140, height: 38)
         .background(
           session.targets.isEmpty && session.feedback == nil
             ? Color(uiColor: .tertiarySystemFill) : Color(red: 0.31, green: 0.25, blue: 0.84),
@@ -550,9 +554,12 @@ struct BoardView: View {
         .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
       }.buttonStyle(MapButtonStyle()).disabled(session.busy || session.targets.isEmpty)
         .accessibilityLabel(
-          session.feedback
-            ?? (session.groupTarget != nil
-              ? "セットに送信" : session.targets.isEmpty ? "送信" : String(session.targets.count) + " 枚を送る")
+          session.busy
+            ? "送信中"
+            : session.feedback
+              ?? (session.groupTarget != nil
+                ? "セットに送信"
+                : session.targets.isEmpty ? "送信" : String(session.targets.count) + " 枚を送る")
         )
         .accessibilityIdentifier("board-send")
     }.fixedSize(horizontal: false, vertical: true).labelStyle(.iconOnly).buttonStyle(
@@ -563,13 +570,16 @@ struct BoardView: View {
   }
 
   private func toolButton(_ tool: InkTool) -> some View {
-    Button {
+    let selected = session.tool == tool
+    let ink: Color = tool == .red ? .red : tool == .blue ? .blue : .primary
+    return Button {
       session.tool = tool
     } label: {
       Image(systemName: tool == .eraser ? "eraser" : "pencil.tip")
-        .foregroundStyle(tool == .red ? Color.red : tool == .blue ? .blue : .primary)
+        .foregroundStyle(ink)
         .frame(width: 38, height: 38)
-        .background(session.tool == tool ? Color.indigo.opacity(0.12) : .clear, in: Circle())
+        .background(selected ? ink.opacity(0.10) : .clear, in: Circle())
+        .overlay { if selected { Circle().strokeBorder(ink, lineWidth: 1.5) } }
     }.accessibilityLabel(tool.rawValue).accessibilityAddTraits(
       session.tool == tool ? .isSelected : [])
   }
