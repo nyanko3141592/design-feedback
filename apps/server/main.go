@@ -44,7 +44,15 @@ type post struct {
 	Images                []image
 }
 
+type mapPart struct {
+	ID    string `json:"id"`
+	Part  int    `json:"part"`
+	Total int    `json:"total"`
+	Kind  string `json:"kind"`
+}
+
 type message struct {
+	Map     *mapPart          `json:"map,omitempty"`
 	Schema  int               `json:"schema"`
 	ID      string            `json:"id"`
 	Screen  string            `json:"screen"`
@@ -236,7 +244,7 @@ func (s *service) timeline(w http.ResponseWriter) int {
 	}
 	sort.SliceStable(turns, func(i, j int) bool { return turns[i].created < turns[j].created })
 	// Encode one entry at a time, avoiding a second copy of the timeline.
-	fmt.Fprint(w, "{\"turns\":[")
+	fmt.Fprint(w, "{\"mapOverview\":true,\"turns\":[")
 	enc := json.NewEncoder(w)
 	for i := range turns {
 		if i != 0 {

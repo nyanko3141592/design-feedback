@@ -248,6 +248,20 @@ func (s *service) upload(w http.ResponseWriter, r *http.Request, p post) int {
 	if !ok || m.Token != p.Token {
 		return 409
 	}
+	if part := m.Map; part != nil {
+		if !uuidRE.MatchString(part.ID) || part.Part < 0 || part.Part >= part.Total || hashes["ink.png"] == "" || hashes["note.txt"] == "" {
+			return 400
+		}
+		if part.Part == part.Total-1 {
+			if part.Kind != "overview" {
+				return 400
+			}
+			// The overview is canvas-shaped. The PNG reader still enforces its pixel limit.
+			i.Width, i.Height = 0, 0
+		} else if part.Kind != "crop" {
+			return 400
+		}
+	}
 	for k, d := range hashes {
 		if k == "ink.png" && d == i.Hash || !validPart(stage, k, i) {
 			return 400
@@ -291,7 +305,7 @@ func (s *service) commit(p post, tmp string, m message) (message, int) {
 	target := base + "/" + m.ID
 	if _, e := s.root.Lstat(target); !os.IsNotExist(e) {
 		old, status := s.receipt(p, m.ID)
-		if status != 200 || old.Screen != m.Screen || !maps.Equal(old.Files, m.Files) {
+		if status != 200 || old.Screen != m.Screen || (old.Map == nil) != (m.Map == nil) || (old.Map != nil && *old.Map != *m.Map) || !maps.Equal(old.Files, m.Files) {
 			return m, 409
 		}
 		for k, d := range m.Files {

@@ -305,3 +305,33 @@ test("sparse post derives PNG facts, remains readable and accepts replies", asyn
   );
   assert.equal((await get(route)).status, 409);
 });
+
+test("only a map overview can use a canvas-shaped PNG", async (t) => {
+  const { send, payload, get, run } = await fixture(t);
+  const id = randomUUID();
+  const meta = {
+    id,
+    part: 0,
+    total: 1,
+    kind: "overview",
+    targets: [],
+    groups: [],
+    versions: [],
+  };
+  const body = payload({
+    "ink.png": png(44, 72),
+    "note.txt": Buffer.from(
+      "DFMAP1 " + JSON.stringify(meta) + "\nマップ全体図",
+    ),
+  });
+  assert.equal((await send(body)).status, 400);
+  body.message.map = { id, part: 0, total: 1, kind: "overview" };
+  assert.equal((await send(body)).status, 201);
+  assert.equal((await send(body)).status, 200);
+  const feed = await (await get("/v1/timeline")).json();
+  assert.equal(feed.mapOverview, true);
+  assert.equal(feed.turns[0].messages[0].map.id, id);
+  const result = run("pull");
+  assert.equal(result.new_replies.length, 1);
+  assert.deepEqual(result.conversations[0].timeline.at(-1).screens, []);
+});

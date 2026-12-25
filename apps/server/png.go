@@ -14,6 +14,9 @@ import (
 // Feed IDAT bytes through a pipe to validate each scanline (including Adam7).
 func validPNG(f *os.File, i image) bool {
 	cfg, e := png.DecodeConfig(f)
+	if i.Width == 0 && i.Height == 0 {
+		i.Width, i.Height = cfg.Width, cfg.Height
+	}
 	if e != nil || cfg.Width != i.Width || cfg.Height != i.Height || i.Width <= 0 || i.Height <= 0 || i.Width > 24000000/i.Height {
 		return false
 	}
