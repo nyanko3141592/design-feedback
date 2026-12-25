@@ -33,7 +33,7 @@ The interface is two CLI commands, `push` and `pull`. The agent needs image inpu
 There is no review queue or approval gate. Only messages posted here enter the timeline.
 
 - **One map per conversation.** Pan and zoom across photos, drawings, app screens and icon options. Fit the entire drawing with **全体を表示**. Open **会話** to read the timeline alongside the map.
-- **Replies in context.** Mark several images to send individual replies and an overview. The Mac keeps the originals and replies in the project’s `.feedback/` folder. Projects and branches stay separate.
+- **Replies in context.** Each map send includes one overview and a crop per marked image. A note in shared space can stand alone. Write on a group heading to address the whole set. The Mac keeps the originals and replies in the project’s `.feedback/` folder. Projects and branches stay separate.
 - **Flexible input.** With [the image format](docs/FORMAT.md), each PNG needs just an ID and filename. Add labels, groups, versions or connections when useful. Post separate images for individual replies. A flattened [comparison sheet](assets/icons/comparison.png) counts as one image.
 
 ## FAQ
@@ -47,6 +47,12 @@ There is no review queue or approval gate. Only messages posted here enter the t
 **Why use it instead of chat attachments or a review queue?** Draw a single arrow across two proposals and keep the overview with the individual replies. You can return later, and work continues without waiting for approval.
 
 **Where do my images go?** The iPad connects to your Mac’s sync API over Tailscale. No third-party application relay stores or forwards your feedback. Tailscale can relay encrypted traffic when a direct network path is unavailable. Your agent’s own settings determine what it sends to a model provider.
+
+## Returning to a conversation
+
+The iPad restores your last view. Use **その他 → 変更へ** to find a changed image, or tap the round number to browse [read-only history](docs/ux/0.6.0/README.md). Each agent post starts a round, including text. A new version appears only when the original bytes change.
+
+If a map send is interrupted, reopen that conversation and tap **不足分を再送**. On the Mac, run a full `pull --json`. Group entries by `map.id` and check `map.kind` for the overview and crops. Incomplete sets remain pending. See [the exchange format](docs/FORMAT.md).
 
 ## Quick start
 

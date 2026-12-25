@@ -48,8 +48,8 @@ design-feedback pull --json
 | `images[].id` | 同じ投稿内で一意の空でない文字列。日本語も可 | 必須。ファイル名や表示順とは独立 |
 | `images[].name` | PNG ファイルの参照 | 必須。画面の種類、用途、縦横比は不問 |
 | `images[].caption` または `label` | 画像の説明。両方なら caption を優先 | CLI は同じIDの前の説明、なければID |
-| `images[].version` | その画像の正の整数版 | iPad が同じIDの原画の変化から計算。会話の回番号とは別 |
-| `groups[]` | members に同じ投稿の画像IDを表示順で列挙。id、title、layout は任意 | IDと見出しは自動補完。grid は小枠、row とその他は横並び。無効な参照を外し、1枚の所属は先の組を優先。未所属は通常表示 |
+| `images[].version` | 投稿者が指定する任意の版ラベル | iPad が同じIDの原画の変化から計算。会話の回番号とは別 |
+| `groups[]` | members に同じ投稿の画像IDを表示順で列挙。id、title、layout は任意 | IDと見出しは自動補完。候補は同じ大きさの枠に配置する。旧 row 指定も受理。無効な参照を外し、1枚の所属は先の組を優先。未所属は通常表示 |
 | `diagram.edges[]` | 同じ回の from → to と任意の label。作図操作なし | 矢印なし。別の回から引き継がない。[線図の詳細](DESIGN.md#任意の線図) |
 | `title`、`author`、`branch` | 話題、発言者、投稿時のブランチ表示 | 話題名や画像名、エージェント、Gitの現在ブランチまたは空。branch は会話の保存先を変更しない |
 | `message` または `text` | 任意の本文。message を優先 | CLI は投稿通知を補う。本文がない既存の投稿も画像を表示 |
@@ -67,3 +67,13 @@ design-feedback pull --json
 ## 往復デモ
 
 リポジトリ直下の `scripts/demo-ipad.sh` は [投稿例](../scripts/demo-studio.sh) の作例2枚とアイコン3枚を1回の `push --format` で渡します。投稿後の JSON 編集は不要です。[表示例](ux/diagram/README.md) のように、各案に個別に書くことも、全体の関係にメモを添えることもできます。
+
+## v0.6.0 の版とマップ返信
+
+投稿は schema 1 のまま。次の項目を利用者が指定する必要はない。
+
+- 会話内でエージェントの投稿ごとに `round` が進む。原画ごとに `revision_number`（1始まり）、`version_id`（作成回/画像ID）、`parent_version_id`（初版は null）を保存。変更なしの再掲では3項目とも維持する。画像の版は会話内で識別し、自由入力の `version` と区別する。旧投稿では画像IDと原画ハッシュの履歴から補う。
+- マップ送信は画像ごとに切り出し、最後に全体図を1枚送る。共有余白だけなら全体図1枚で `targets: []`。見出しは `groups` に会話・回・グループを含む識別子を記録する。描線なしは送信しない。方眼と操作UIは合成しない。
+- 既存の `messages/<uuid>/` を部品ごとに使用する。`message.json` の任意の `map` は送信UUIDの `id`、0始まりの `part`、総数 `total`、`kind`（crop または最後の overview）。ハッシュ照合する `note.txt` の先頭行は `DFMAP1 ` に同じ情報と `targets`、対応順の `versions`、`groups` を含むJSONを続ける。2行目以降が表示文。通常の単独返信には不要。
+- 全体図の保存には schema 1 の原画参照を使うが、意味上の宛先は会話。timeline の全体図では `images[].screen` は null、宛先は `map.targets` を見る。原画ごとの切り出しは従来どおり原寸。新サーバーが timeline に `mapOverview: true` を返した場合とフォルダ経路では全体図を描画範囲の縦横比で最大長辺3072pxにする。旧サーバー接続時は互換用の原画寸法に収める。
+- 送信を始めると端末内に対象・描線・部品UUIDを保存。受領確認がない場合は同じUUIDとPNGで再試行する。Macは部品を検証して非共有側に保持し、全番号が揃うまで pending として扱う。複数回にまたがる組は回を指定せず `pull --json` で回収する。完了後の新着通知は一度だけ。`map.id` ごとにまとめて読み、旧メッセージは単独で扱う。

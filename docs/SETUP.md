@@ -1,4 +1,4 @@
-# Mac と iPad のセットアップ — v0.5.1
+# Mac と iPad のセットアップ — v0.6.0
 
 [会話の設計](DESIGN.md) · [機能と試験条件](FEATURES.md) · [iPad アプリ](../apps/ipad/README.md)
 
@@ -153,7 +153,7 @@ node "$CLI" -C "$PROJECT" pull --json
 node "$CLI" -C "$PROJECT" pull --context 20 --json
 ```
 
-3. 本人は「ボード」で Apple Pencil を使い、画像上や点線までの余白に描く。指で移動、2本指で拡大縮小。「2 枚を送る」など枚数を確認して送る。「会話」は文脈の確認、原寸での手書き、文字や音声の追加に使う。返信は元の投稿の `messages/<uuid>/` に残る。
+3. 本人は「ボード」で Apple Pencil を使い、画像上や周囲の余白に描く。指で移動、2本指で拡大縮小。「2 枚を送る」など枚数を確認して送る。「会話」は文脈の確認、原寸での手書き、文字や音声の追加に使う。返信は元の投稿の `messages/<uuid>/` に残る。
 4. エージェントは再開時に `issues` と `new_replies` を確認し、`conversations[0].timeline` の `reply_to`、`images[].path` から原画と描線を比較する。パスはプロジェクトの `.feedback/` 基準。以前の版と現版を照合し、必要なら修正して続きを投稿する。取り込み済み ID と処理済み ID は別に管理する。承認や完了操作は不要。
 
 ## 6. 切り分け
@@ -161,7 +161,7 @@ node "$CLI" -C "$PROJECT" pull --context 20 --json
 | 症状 | 確認する順序 |
 |---|---|
 | 会話が開けない | localhost の GET → `~/Library/Logs/DesignFeedback/sync.err` → Serve の状態 → 完全な MagicDNS 名とポート → 両端の接続と権限 → `sync.log` の HTTP 状態 |
-| 返信に失敗 | 編集画面を保持して再接続。409 は投稿や返信の競合なので別内容で上書きしない。添付サイズと形式は [API 契約](../apps/server/README.md) を確認 |
+| 返信に失敗 | マップ送信中に切れた場合は同じ会話で「不足分を再送」。Macは回を限定せず pull する。単一画像の編集では画面を保持して再接続。409 は投稿や返信の競合なので別内容で上書きしない。添付サイズと形式は [API 契約](../apps/server/README.md) を確認 |
 | SMB が開けない | Tailscale 接続 → TCP 445 → ファイル共有のオン・オフ → 登録ユーザ → 交換先と下位フォルダの権限 |
 | Taildrive が空、接続リセット、403 | 接続状態 → 端末属性 → 共有名と grants → WebDAV プロバイダ。Mac 自身の入口を開く試験と iPad からの試験は分ける |
 | 「ファイル」には見えるがアプリに出ない | フォルダ選択可否 → ルート直下のセッション → 投稿の round.json と PNG → 接続先再登録 |
