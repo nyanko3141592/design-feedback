@@ -18,6 +18,9 @@ import { type Context, roundPath, revision } from "./project.js";
 
 export interface Image {
   version?: number;
+  revision_number?: number;
+  version_id?: string;
+  parent_version_id?: string | null;
   id: string;
   name: string;
   caption: string;
@@ -277,6 +280,7 @@ export async function pullRounds(s: Context) {
       /* Archival does not depend on the index. */
     }
   }
+  settleMaps(s, results, true);
   return results;
 }
 type Request = { decision: Decision; source: string; round: string };
@@ -538,7 +542,7 @@ export async function inspect(
       : [];
   const history = messages(s, m, result, !!options.record);
   result.messages = history;
-  const last = history.at(-1);
+  const last = history.filter((entry) => !entry.map).at(-1);
   if (last) {
     result.state = "feedback";
     result.fresh = result.new_ids.length > 0;
@@ -569,6 +573,7 @@ export function conversation(s: Context, results: Reply[]) {
               join(directory(join(folder, id)), "reply.json"),
             );
             return {
+              map: undefined,
               id: reply.reply_id,
               created: reply.confirmed_at,
               source: reply.source,
@@ -593,6 +598,9 @@ export function conversation(s: Context, results: Reply[]) {
       state: result.state,
       images: m.images.map((image, i) => ({
         id: image.id,
+        revision_number: image.revision_number,
+        version_id: image.version_id,
+        parent_version_id: image.parent_version_id,
         ...(image.version ? { version: image.version } : {}),
         caption: image.caption,
         change: image.change,
@@ -618,6 +626,9 @@ export function agentMessage(
         original: string;
         caption: string;
         version?: number;
+        revision_number?: number;
+        version_id?: string;
+        parent_version_id?: string | null;
       }[];
     },
 ) {
@@ -635,6 +646,9 @@ export function agentMessage(
     text: turn.message,
     images: turn.images.map((i) => ({
       screen: i.id,
+      revision_number: i.revision_number,
+      version_id: i.version_id,
+      parent_version_id: i.parent_version_id,
       ...(i.version ? { version: i.version } : {}),
       caption: i.caption,
       path: i.original,
@@ -645,14 +659,18 @@ export function agentMessage(
 }
 
 function humanMessage(turn: Turn, reply: Turn["replies"][number]) {
+  const map = reply.map;
   const images = reply.screens.flatMap((i) =>
     i.annotated
       ? [
           {
-            screen: i.id,
+            screen: map?.kind === "overview" ? null : i.id,
+            ...(map ? { map } : {}),
             path: i.annotated,
             caption:
-              turn.images.find((img) => img.id === i.id)?.caption ?? i.id,
+              map?.kind === "overview"
+                ? "マップ全体図"
+                : (turn.images.find((img) => img.id === i.id)?.caption ?? i.id),
           },
         ]
       : [],
@@ -660,6 +678,7 @@ function humanMessage(turn: Turn, reply: Turn["replies"][number]) {
   const text = reply.screens.flatMap((i) => i.comments).join("\n");
   return {
     id: reply.id,
+    ...(map ? { map } : {}),
     branch: turn.branch,
     role: "human" as const,
     author: "あなた",
@@ -668,7 +687,8 @@ function humanMessage(turn: Turn, reply: Turn["replies"][number]) {
     images,
     audio: reply.screens.flatMap((i) => i.audio),
     reply_to: turn.session + "/" + turn.round,
-    screens: reply.screens.map((i) => i.id),
+    screens:
+      map?.kind === "overview" ? map.targets : reply.screens.map((i) => i.id),
   };
 }
 
@@ -702,6 +722,21 @@ export function projectHistory(
     }
     if (latest) keep.add(latest);
   }
+  // A context window must not split one send across two rounds.
+  if (limit !== undefined) {
+    const selected = new Set<string>();
+    for (const turn of keep)
+      for (const reply of turn.replies)
+        if (reply.map) selected.add(turn.session + "/" + reply.map.id);
+    for (const turn of ordered)
+      if (
+        turn.replies.some(
+          (reply) =>
+            reply.map && selected.has(turn.session + "/" + reply.map.id),
+        )
+      )
+        keep.add(turn);
+  }
   const turns = ordered.filter((turn) => keep.has(turn));
   const timeline = turns
     .flatMap((t, turn_index) => {
@@ -728,4 +763,57 @@ export function projectHistory(
         Number(a.role === "human") - Number(b.role === "human"),
     );
   return { turns, timeline, omitted_turns: ordered.length - turns.length };
+}
+
+// Staging a part is not delivery. Publish once per session only after every
+// individually verified message is present, including parts on older rounds.
+export function settleMaps(s: Context, results: Reply[], record: boolean) {
+  const batches = new Map<string, NativeEntry[]>();
+  for (const result of results)
+    for (const entry of result.messages ?? []) {
+      if (!entry.map) continue;
+      const parts = batches.get(entry.map.id) ?? [];
+      parts.push(entry);
+      batches.set(entry.map.id, parts);
+    }
+  for (const [id, parts] of batches) {
+    if (!/^[0-9a-f-]{36}$/.test(id)) continue;
+    const marker = join(s.folder, ".map-" + id + ".json");
+    const total = parts[0]!.map!.total;
+    const ready =
+      parts.length === total &&
+      new Set(parts.map((p) => p.map!.part)).size === total &&
+      parts.every((p) => p.map!.total === total);
+    const prior = stat(marker) ? new Set(json<string[]>(marker)) : undefined;
+    const fresh = record && ready && !prior;
+    if (fresh)
+      write(
+        marker,
+        parts.map((p) => p.id),
+      );
+    for (const r of results) {
+      r.messages = r.messages?.filter((e) => {
+        if (e.map?.id !== id) return true;
+        if (!fresh && !prior?.has(e.id)) {
+          r.pending++;
+          return false;
+        }
+        if (fresh) {
+          r.new_ids!.push(e.id);
+          r.fresh = true;
+        }
+        r.state = "feedback";
+        if (!r.confirmed_at || r.confirmed_at < e.created) {
+          r.reply_id = e.id;
+          r.confirmed_at = e.created;
+          r.source = e.source;
+          if (e.map.kind === "crop")
+            r.screens = r.screens.map(
+              (i) => e.screens.find((part) => part.id === i.id) ?? i,
+            );
+        }
+        return true;
+      });
+    }
+  }
 }

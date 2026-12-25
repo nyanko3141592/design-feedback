@@ -16,6 +16,7 @@ import {
 export { init, session, sessions, revision } from "./project.js";
 export {
   pullRounds,
+  settleMaps,
   manifest,
   inspect,
   conversation,
@@ -213,6 +214,40 @@ export async function push(s: Context, files: string[], opts: Push = {}) {
           data: new Map<string, Buffer>(),
         }
       : collect(files, opts, reference, spec?.assets);
+    // Usually just one lookup. Walk past text, omitted IDs and legacy manifests
+    // until each image has a known ancestor or its history is exhausted.
+    const unresolved = new Set(images.map((image) => image.id));
+    const prior = new Map<string, { round: string; image: Image }[]>();
+    for (let j = s.ids.length - 1; unresolved.size && j >= 0; j--) {
+      const past = manifest(s, s.ids[j]);
+      for (const image of past.images) {
+        if (!unresolved.has(image.id)) continue;
+        const stack = prior.get(image.id) ?? [];
+        stack.push({ round: past.round, image });
+        prior.set(image.id, stack);
+        if (image.version_id && image.revision_number)
+          unresolved.delete(image.id);
+      }
+    }
+    for (const image of images) {
+      let last: Image | undefined;
+      for (const item of [
+        ...(prior.get(image.id) ?? []).reverse(),
+        { round, image },
+      ]) {
+        const next = item.image;
+        if (!next.version_id || !next.revision_number) {
+          const same = last?.hash === next.hash;
+          next.revision_number = (last?.revision_number ?? 0) + (same ? 0 : 1);
+          next.version_id = same
+            ? last!.version_id
+            : item.round + "/" + image.id;
+          next.parent_version_id =
+            (same ? last?.parent_version_id : last?.version_id) ?? null;
+        }
+        last = next;
+      }
+    }
     const author = line(opts.author ?? spec?.author ?? "エージェント");
     check(author.length <= 80, "表示名は80文字以内にしてください。");
     const branch =
@@ -293,7 +328,22 @@ export async function push(s: Context, files: string[], opts: Push = {}) {
       token: m.token,
       removed,
       images: images.map(
-        ({ id, name, caption, width, height, hash, change, version }) => ({
+        ({
+          id,
+          name,
+          caption,
+          width,
+          height,
+          hash,
+          change,
+          version,
+          revision_number,
+          version_id,
+          parent_version_id,
+        }) => ({
+          revision_number,
+          version_id,
+          parent_version_id,
           ...(version ? { version } : {}),
           id,
           name,

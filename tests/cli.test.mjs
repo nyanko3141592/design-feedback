@@ -652,3 +652,91 @@ test("malformed format input explains the minimum post without echoing its conte
   assert.match(result.error, /broken\.json.*images.*name/);
   assert.doesNotMatch(result.error, /secretValue/);
 });
+
+test("rounds include text, versions follow original bytes across gaps and reversions", (t) => {
+  const { start, ok, put } = fixture(t);
+  const first = start().event.images[0];
+  assert.equal(first.revision_number, 1);
+  assert.equal(first.parent_version_id, null);
+  const push = (...args) => ok("push", "-s", "demo", ...args).event;
+  assert.equal(push("-m", "checking").round, "r002");
+  assert.equal(push("1-home.png").images[0].version_id, first.version_id);
+  put("1-home.png", 5);
+  const next = push("1-home.png").images[0];
+  assert.equal(next.parent_version_id, first.version_id);
+  put("1-home.png", 0);
+  const last = push("1-home.png").images[0];
+  assert.equal(last.parent_version_id, next.version_id);
+  assert.equal(last.revision_number, 3);
+  assert.equal(
+    ok("pull").conversations[0].timeline.at(-1).images[0].version_id,
+    last.version_id,
+  );
+});
+
+test("split map is pending across pulls until the overview arrives, then new exactly once", (t) => {
+  const { start, ok } = fixture(t);
+  const first = start(),
+    second = ok("push", "-s", "demo", "1-home.png");
+  const id = randomUUID();
+  const add = (post, part, total = 2, send = id) => {
+    const key = randomUUID(),
+      dir = join(post.path, "messages", key);
+    fs.mkdirSync(dir, { recursive: true });
+    const files = {};
+    const info = {
+      id: send,
+      part,
+      total,
+      kind: part === total - 1 ? "overview" : "crop",
+      groups: [],
+      targets: total === 1 ? [] : ["home"],
+    };
+    for (const [name, bytes] of [
+      ["ink.png", image(17)],
+      [
+        "note.txt",
+        Buffer.from(
+          "DFMAP1 " +
+            JSON.stringify(info) +
+            "\n" +
+            (info.kind === "overview" ? "マップ全体図" : ""),
+        ),
+      ],
+    ]) {
+      fs.writeFileSync(join(dir, name), bytes);
+      files[name] = createHash("sha256").update(bytes).digest("hex");
+    }
+    fs.writeFileSync(
+      join(dir, "message.json"),
+      JSON.stringify({
+        schema: 1,
+        id: key,
+        token: post.manifest.token,
+        screen: "home",
+        created: new Date().toISOString(),
+        files,
+      }),
+    );
+  };
+  add(first, 0);
+  for (let i = 0; i < 2; i++) {
+    const pending = ok("pull");
+    assert.equal(pending.issues[0].pending, 1);
+    assert.equal(ok("status", "-s", "demo").rounds[0].pending, 1);
+    assert.deepEqual(pending.new_replies, []);
+    assert.equal(pending.conversations[0].timeline.length, 2);
+  }
+  add(second, 1);
+  const result = ok("pull", "--context", "1");
+  assert.equal(result.new_replies.length, 2);
+  assert.equal(
+    result.conversations[0].timeline.filter((e) => e.map?.id === id).length,
+    2,
+  );
+  assert.deepEqual(ok("pull").new_replies, []);
+  add(second, 0, 1, randomUUID());
+  const free = ok("pull").conversations[0].timeline.at(-1);
+  assert.deepEqual(free.screens, []);
+  assert.equal(free.images[0].screen, null);
+});

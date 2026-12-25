@@ -14,6 +14,7 @@ import {
   manifest,
   inspect,
   pullRounds,
+  settleMaps,
   close,
   check,
 } from "@design-feedback/core";
@@ -23,7 +24,7 @@ const app = new Command()
   .helpOption("-h, --help", "使い方を表示")
   .helpCommand("help [command]", "コマンドの使い方を表示")
   .name("design-feedback")
-  .version("0.5.1")
+  .version("0.6.0")
   .description(
     "会話に入り込んで、画像でフィードバックする。投稿後も作業を続けられます。",
   )
@@ -143,6 +144,8 @@ function describe(
     thread.turns.forEach((post, n) => {
       const r = rounds[n]!;
       for (const reply of post.replies) {
+        const map = reply.map;
+        const overview = map?.kind === "overview";
         if (reply.id)
           lines.set(
             reply.id,
@@ -157,11 +160,32 @@ function describe(
                 post.message +
                 "」 · " +
                 reply.id,
+              ...(map
+                ? [
+                    "    送信 " +
+                      map.id +
+                      " · " +
+                      (overview
+                        ? "全体図 1枚・個別 " + (map.total - 1) + "枚"
+                        : "個別") +
+                      " · " +
+                      [...(map.versions ?? map.targets), ...map.groups].join(
+                        ", ",
+                      ),
+                  ]
+                : []),
               ...reply.screens.flatMap((i) => [
                 ...(i.annotated
-                  ? ["    手書き " + i.id + " → " + i.annotated]
+                  ? [
+                      "    " +
+                        (overview ? "全体図" : "手書き " + i.id) +
+                        " → " +
+                        i.annotated,
+                    ]
                   : []),
-                ...i.comments.map((text) => "    " + i.id + " · " + text),
+                ...(overview
+                  ? []
+                  : i.comments.map((text) => "    " + i.id + " · " + text)),
                 ...i.audio.map((path) => "    音声 " + i.id + " → " + path),
               ]),
             ].join("\n"),
@@ -180,7 +204,14 @@ function describe(
             " — " +
             post.message,
           "対象版: " + post.branch + " · " + post.revision,
-          ...post.images.map((i) => "  " + i.caption + " · " + i.original),
+          ...post.images.map(
+            (i) =>
+              "  " +
+              i.caption +
+              (i.revision_number ? " v" + i.revision_number : "") +
+              " · " +
+              i.original,
+          ),
           ...(showStatus
             ? [{ unseen: "未見", seen: "見た", feedback: "返信あり" }[r.state]]
             : []),
@@ -404,6 +435,7 @@ for (const [name, description] of [
             }),
           );
         }
+      if (!indexed) settleMaps(active, results, name !== "status");
       if (
         name !== "wait" ||
         active.closed ||

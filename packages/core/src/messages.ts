@@ -14,6 +14,7 @@ import { type Context, roundPath } from "./project.js";
 import type { Manifest, Reply } from "./review.js";
 
 interface Message {
+  map?: Pick<MapPart, "id" | "total" | "kind" | "part">;
   schema: number;
   id: string;
   token: string;
@@ -21,7 +22,17 @@ interface Message {
   created: string;
   files: Record<string, string>;
 }
+export interface MapPart {
+  id: string;
+  part: number;
+  total: number;
+  kind: "overview" | "crop";
+  targets: string[];
+  groups: string[];
+  versions?: string[];
+}
 export interface Entry {
+  map?: MapPart;
   id: string;
   created: string;
   source: "ipad";
@@ -92,8 +103,8 @@ export function messages(
       if (name === "ink.png") {
         const size = png(bytes, name);
         check(
-          size.width === screen.width &&
-            size.height === screen.height &&
+          (info.map?.kind === "overview" ||
+            (size.width === screen.width && size.height === screen.height)) &&
             digest !== screen.hash,
           "手書き画像と原画を確認してください",
         );
@@ -112,7 +123,50 @@ export function messages(
       files.set(name, bytes);
     }
     check(files.size, "返信に添付がありません");
+    // Keep the envelope inside the existing hashed note attachment.
+    const note = item.comments[0] ?? "";
+    let map: MapPart | undefined;
+    if (item.annotated && note.startsWith("DFMAP1 ")) {
+      const [header, ...body] = note.split("\n");
+      const meta = JSON.parse(header!.slice(7));
+      check(
+        typeof meta.id === "string" &&
+          uuid.test(meta.id) &&
+          Number.isSafeInteger(meta.total) &&
+          Number.isSafeInteger(meta.part) &&
+          meta.part >= 0 &&
+          meta.part < meta.total &&
+          meta.kind === (meta.part === meta.total - 1 ? "overview" : "crop") &&
+          [meta.targets, meta.groups].every(
+            (a) => Array.isArray(a) && a.every((x) => typeof x === "string"),
+          ),
+        "全体図の送信情報を確認してください",
+      );
+      map = {
+        id: meta.id,
+        part: meta.part,
+        total: meta.total,
+        kind: meta.kind,
+        targets: meta.targets,
+        groups: meta.groups,
+        ...(Array.isArray(meta.versions) &&
+        meta.versions.every((v: unknown) => typeof v === "string")
+          ? { versions: meta.versions }
+          : {}),
+      };
+      item.comments = body.length ? [body.join("\n")] : [];
+    }
+    if (info.map)
+      check(
+        map &&
+          map.id === info.map.id &&
+          map.part === info.map.part &&
+          map.kind === info.map.kind &&
+          map.total === info.map.total,
+        "送信IDと添付が一致しません",
+      );
     const entry: Entry = {
+      ...(map ? { map } : {}),
       id: s.id + "-" + m.round + "-" + id,
       created: info.created,
       source: "ipad",
@@ -126,11 +180,11 @@ export function messages(
           fs.writeFileSync(join(temp, name), data, { flag: "wx" });
         write(join(temp, "reply.json"), entry);
         fs.renameSync(temp, join(local, id));
-        result.new_ids!.push(entry.id);
+        if (!map) result.new_ids!.push(entry.id);
       } finally {
         fs.rmSync(temp, { recursive: true, force: true });
       }
-    } else result.pending++;
+    } else if (!map) result.pending++;
     entries.push(entry);
   };
   try {
