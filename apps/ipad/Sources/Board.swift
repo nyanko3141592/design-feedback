@@ -26,8 +26,32 @@ final class BoardSession: NSObject, ObservableObject, PKCanvasViewDelegate {
   @Published var finger = false {
     didSet { canvas.drawingPolicy = finger ? .anyInput : .pencilOnly }
   }
-  private var requests: [String: UUID] = [:]
-  private var delivered = Set<UUID>()
+  @Published var delivery: BoardDelivery?
+  @Published var hasInk = false
+  var outbox: URL?
+  var positionKey: String?
+  var history: [Picture] = []
+  var locked: Bool { busy || delivery != nil }
+  var lastPosition: [CGFloat]? {
+    guard let positionKey else { return nil }
+    return (UserDefaults.standard.array(forKey: positionKey) as? [NSNumber])?.map {
+      CGFloat($0.doubleValue)
+    }
+  }
+  func remember() {
+    guard let positionKey, canvas.bounds.width > 0 else { return }
+    let z = canvas.zoomScale
+    UserDefaults.standard.set(
+      [Double(canvas.bounds.midX / z), Double(canvas.bounds.midY / z), Double(z)],
+      forKey: positionKey)
+  }
+  func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { remember() }
+  func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+    if !decelerate { remember() }
+  }
+  func scrollViewDidEndZooming(
+    _ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat
+  ) { remember() }
   private var incoming: [Picture] = []
 
   override init() {
@@ -48,12 +72,19 @@ final class BoardSession: NSObject, ObservableObject, PKCanvasViewDelegate {
   }
 
   func update(_ items: [TimelineItem]) {
-    incoming = BoardLayout.pictures(items)
+    history = BoardLayout.history(items)
+    incoming = BoardLayout.latest(history)
+    if let first = history.first {
+      let key = first.turn.root.absoluteString + "/" + first.turn.post.thread
+      outbox = BoardDelivery.directory(key)
+      positionKey = "map.position." + SyncClient.digest(Data(key.utf8))
+      restoreDelivery(history)
+    }
     // A refresh must never move an image underneath an unsent note.
-    if !busy && canvas.drawing.strokes.isEmpty { arrange() }
+    if !locked && canvas.drawing.strokes.isEmpty { arrange() }
   }
 
-  private func arrange() {
+  func arrange() {
     guard
       cards.map(\.id) != incoming.map(\.id)
         || cards.first?.turn.post.project.name != incoming.first?.turn.post.project.name
@@ -69,90 +100,10 @@ final class BoardSession: NSObject, ObservableObject, PKCanvasViewDelegate {
   func scrollViewDidZoom(_ scrollView: UIScrollView) { surface?.align() }
 
   func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
-    guard !busy else { return }
+    guard !locked else { return }
     targets = layout.regions(canvas.drawing).keys.sorted()
-    if !targets.isEmpty { feedback = nil }
-    if targets.isEmpty { arrange() }
-  }
-
-  func send(_ exchange: Exchange) async {
-    guard !busy, !targets.isEmpty else { return }
-    busy = true
-    canvas.isUserInteractionEnabled = false
-    defer {
-      canvas.isUserInteractionEnabled = true
-      busy = false
-    }
-    let drawing = canvas.drawing
-    let crops = layout.regions(drawing)
-    let group = groupTarget
-    let indices =
-      group.map { key in layout.slots.indices.filter { layout.slots[$0].group == key } }
-      ?? crops.keys.sorted()
-    guard !indices.isEmpty else { return }
-    var confirmed = 0
-    var references = [String]()
-    do {
-      for index in indices where group == nil {
-        let picture = cards[index]
-        let source = try await exchange.open(picture)
-        let png = try autoreleasepool {
-          try layout.render(
-            picture, original: source.original, drawing: drawing, index: index, crop: crops[index]!)
-        }
-        // Retrying an identical crop reuses its UUID. An edit after a partial
-        // failure must not be dropped just because the card index is unchanged.
-        let key = picture.id + "/" + picture.turn.post.token + "/" + SyncClient.digest(png)
-        let id = requests[key] ?? UUID()
-        requests[key] = id
-        if !delivered.contains(id) {
-          try await exchange.save(
-            picture, baseline: source, ink: png, text: nil, audio: nil, id: id)
-          delivered.insert(id)
-        }
-        references.append(
-          picture.turn.post.round + "/" + picture.screen.id + " " + id.uuidString.lowercased())
-        confirmed += 1
-      }
-      // The existing wire format requires every image reply to reference a
-      // real original with matching dimensions. Attach the overview to the
-      // largest participating original and link the crops in its ordinary note.
-      if indices.count > 1 || group != nil,
-        let anchor = indices.max(by: {
-          cards[$0].screen.width * cards[$0].screen.height < cards[$1].screen.width
-            * cards[$1].screen.height
-        })
-      {
-        let picture = cards[anchor]
-        let map = try await layout.snapshot(
-          cards: cards, indices: indices, anchor: anchor, drawing: drawing, exchange: exchange)
-        let note: String
-        if let group {
-          note =
-            "セット全体 · " + (groups[group] ?? group) + "\n"
-            + indices.map { cards[$0].screen.id }.joined(separator: ", ")
-        } else {
-          note = "マップ全体図\n" + references.joined(separator: "\n")
-        }
-        let key = note + SyncClient.digest(map)
-        let id = requests[key] ?? UUID()
-        requests[key] = id
-        let source = try await exchange.open(picture)
-        try await exchange.save(picture, baseline: source, ink: map, text: note, audio: nil, id: id)
-      }
-      requests.removeAll()
-      delivered.removeAll()
-      canvas.drawing = PKDrawing()
-      canvas.undoManager?.removeAllActions()
-      targets = []
-      groupTarget = nil
-      feedback = String(indices.count) + " 枚を会話に送りました"
-      arrange()
-    } catch {
-      failure =
-        "送信済み " + String(confirmed) + " / " + String(indices.count)
-        + " 枚。接続を確認して再送してください。\n" + error.localizedDescription
-    }
+    hasInk = !canvas.drawing.strokes.isEmpty
+    if hasInk { feedback = nil } else { arrange() }
   }
 }
 
@@ -253,6 +204,7 @@ final class BoardSurface: UIView {
   }
   private let paper = UIView()
   private var visible: [Int: PaperCard] = [:]
+  private var headings = [String: UILabel]()
   private var priorSize = CGSize.zero
   private var layingOut = false
 
@@ -277,6 +229,10 @@ final class BoardSurface: UIView {
     diagram.isUserInteractionEnabled = false
     addSubview(diagram)
     addSubview(paper)
+    let tap = UITapGestureRecognizer(target: self, action: #selector(selectHeading))
+    tap.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+    tap.cancelsTouchesInView = false
+    addGestureRecognizer(tap)
     let edge = TimelinePull(target: self, action: #selector(pullTimeline))
     edge.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
     addGestureRecognizer(edge)
@@ -284,12 +240,35 @@ final class BoardSurface: UIView {
     session.canvas.drawingGestureRecognizer.require(toFail: edge)
     addSubview(session.canvas)
     session.surface = self
+    reload()
   }
   required init?(coder: NSCoder) { fatalError() }
 
+  @objc private func selectHeading(_ gesture: UITapGestureRecognizer) {
+    guard !session.locked, !session.hasInk, !session.finger else { return }
+    let point = gesture.location(in: paper)
+    guard
+      let key = headings.first(where: { $0.value.frame.insetBy(dx: 0, dy: -10).contains(point) })?
+        .key
+    else { return }
+    session.groupTarget = session.groupTarget == key ? nil : key
+    align()
+  }
   func reload() {
     visible.values.forEach { $0.removeFromSuperview() }
     visible.removeAll()
+    headings.values.forEach { $0.removeFromSuperview() }
+    headings.removeAll()
+    for (key, _) in session.layout.headers {
+      let label = UILabel()
+      label.text = session.groups[key]
+      label.textColor = .systemIndigo
+      label.font = .boldSystemFont(ofSize: 15)
+      label.adjustsFontSizeToFitWidth = true
+      paper.addSubview(label)
+      headings[key] = label
+    }
+    changeIndex = 0
     priorSize = .zero
     setNeedsLayout()
   }
@@ -317,7 +296,13 @@ final class BoardSurface: UIView {
     canvas.zoomScale = 1
     canvas.contentSize = session.layout.extent
     layingOut = false
-    if restore { move(center, zoom: zoom) } else { focusLatest() }
+    if restore {
+      move(center, zoom: zoom)
+    } else if let saved = session.lastPosition, saved.count == 3 {
+      move(CGPoint(x: saved[0], y: saved[1]), zoom: saved[2])
+    } else {
+      focusStart()
+    }
   }
 
   private func move(_ point: CGPoint, zoom: CGFloat) {
@@ -342,6 +327,33 @@ final class BoardSurface: UIView {
     let z = min(bounds.width / rect.width, bounds.height / rect.height)
     session.canvas.minimumZoomScale = min(0.1, z)
     move(CGPoint(x: rect.midX, y: rect.midY), zoom: z)
+    session.remember()
+  }
+  func focusStart() {
+    let rect = session.layout.slots.prefix(2).reduce(CGRect.null) { $0.union($1.bounds) }
+    fit(
+      rect.union(
+        session.layout.headers.values.filter { $0.minX < rect.maxX }.reduce(CGRect.null) {
+          $0.union($1)
+        }
+      ).insetBy(dx: -18, dy: -40))
+  }
+  private var changeIndex = 0
+  func focusChange() {
+    let changes = session.cards.indices.filter {
+      (session.cards[$0].screen.revision ?? 1) > 1
+    }.sorted { a, b in
+      let first = session.cards[a].screen.versionID?.split(separator: "/").first ?? ""
+      let second = session.cards[b].screen.versionID?.split(separator: "/").first ?? ""
+      return String(first).localizedStandardCompare(String(second)) == .orderedDescending
+    }
+    guard !changes.isEmpty else {
+      focusLatest()
+      return
+    }
+    let i = changes[changeIndex % changes.count]
+    changeIndex += 1
+    fit(session.layout.slots[i].bounds.insetBy(dx: -24, dy: -48))
   }
   func focusLatest() {
     let slots = session.layout.slots
@@ -370,6 +382,13 @@ final class BoardSurface: UIView {
     grid.align(
       size: bounds.size, zoom: scale, offset: offset, displayScale: traitCollection.displayScale)
     diagram.align(session.layout.links, zoom: scale, offset: offset)
+    for (key, rect) in session.layout.headers {
+      headings[key]?.backgroundColor =
+        session.groupTarget == key ? .systemIndigo.withAlphaComponent(0.16) : .clear
+      headings[key]?.frame = CGRect(
+        x: rect.minX * scale - offset.x, y: rect.midY * scale - offset.y - 12,
+        width: rect.width * scale, height: 24)
+    }
     let clip = bounds.insetBy(dx: -80, dy: -80)
     for (i, slot) in session.layout.slots.enumerated() {
       let r = slot.image
@@ -401,6 +420,7 @@ private struct BoardCanvas: UIViewRepresentable {
   func updateUIView(_ view: BoardSurface, context: Context) {
     view.showsGrid = showsGrid
     view.openTimeline = openTimeline
+    view.align()
   }
 }
 
@@ -437,6 +457,7 @@ struct BoardView: View {
           edges: .bottom)
       }
     }
+    .onDisappear { session.remember() }
     .sheet(isPresented: $history) { BoardHistory(items: items, exchange: exchange) }
     .onChange(
       of: items.map { $0.id + $0.turn.post.token + $0.turn.post.project.name }, initial: true
@@ -468,7 +489,7 @@ struct BoardView: View {
         "sidebar-toggle")
       Button("会話", systemImage: "bubble.left.and.bubble.right") { timelineOpen.toggle() }
         .foregroundStyle(timelineOpen ? Color.indigo : Color.primary)
-      if !narrow {
+      if !narrow || session.cards.count > 0 {
         if let round = items.last(where: { $0.message == nil })?.turn.post.round {
           Button {
             history = true
@@ -476,27 +497,37 @@ struct BoardView: View {
             Text("#" + String(Int(round.dropFirst()) ?? 0)).font(.subheadline.monospacedDigit())
           }.accessibilityLabel("版履歴")
         }
+      }
+      if !narrow {
         Spacer(minLength: 4)
         ForEach(InkTool.allCases, id: \.self) { tool in toolButton(tool) }
-        Button("取り消す", systemImage: "arrow.uturn.backward") { session.canvas.undoManager?.undo() }
-        Button("やり直す", systemImage: "arrow.uturn.forward") { session.canvas.undoManager?.redo() }
+        Button("取り消す", systemImage: "arrow.uturn.backward") {
+          if !session.locked { session.canvas.undoManager?.undo() }
+        }
+        Button("やり直す", systemImage: "arrow.uturn.forward") {
+          if !session.locked { session.canvas.undoManager?.redo() }
+        }
       } else {
         Menu {
           ForEach(InkTool.allCases, id: \.self) { tool in
             Button(tool.rawValue) { session.tool = tool }
           }
-          Button("やり直す", systemImage: "arrow.uturn.forward") { session.canvas.undoManager?.redo() }
+          Button("やり直す", systemImage: "arrow.uturn.forward") {
+            if !session.locked { session.canvas.undoManager?.redo() }
+          }
         } label: {
           Image(systemName: session.tool == .eraser ? "eraser" : "pencil.tip").foregroundStyle(
             session.tool == .blue ? Color.blue : session.tool == .red ? .red : .primary
           )
           .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
         }.accessibilityLabel(session.tool.rawValue)
-        Button("取り消す", systemImage: "arrow.uturn.backward") { session.canvas.undoManager?.undo() }
+        Button("取り消す", systemImage: "arrow.uturn.backward") {
+          if !session.locked { session.canvas.undoManager?.undo() }
+        }
       }
       Spacer(minLength: 2)
       Menu {
-        if !session.groups.isEmpty {
+        if !session.groups.isEmpty && !session.locked {
           Menu("返信先", systemImage: "square.stack") {
             Button("画像ごと") { session.groupTarget = nil }
             ForEach(session.groups.keys.sorted(), id: \.self) { key in
@@ -505,6 +536,8 @@ struct BoardView: View {
           }
         }
         Button("版履歴", systemImage: "clock.arrow.circlepath") { history = true }
+        Button("変更へ", systemImage: "arrow.right.circle") { session.surface?.focusChange() }
+          .accessibilityIdentifier("board-change")
         Button("最新へ", systemImage: "arrow.right.to.line") { session.surface?.focusLatest() }
         Toggle("グリッドを表示", systemImage: "grid", isOn: $showsGrid)
         Toggle("指でも描く", systemImage: "hand.draw", isOn: $session.finger).accessibilityIdentifier(
@@ -526,6 +559,9 @@ struct BoardView: View {
           if session.busy {
             ProgressView().tint(.white)
             if !narrow { Text("送信中") }
+          } else if session.delivery != nil {
+            Image(systemName: "arrow.clockwise")
+            if !narrow { Text("不足分を再送") }
           } else if session.feedback != nil {
             Image(systemName: "checkmark")
             if !narrow { Text("送信済み") }
@@ -534,12 +570,14 @@ struct BoardView: View {
             if !narrow {
               Text(
                 session.groupTarget != nil
-                  ? "セットに送信" : session.targets.isEmpty ? "送信" : "\(session.targets.count)枚を送る"
+                  ? "セットに送信"
+                  : session.targets.isEmpty
+                    ? (session.hasInk ? "全体図を送信" : "送信") : "\(session.targets.count)枚を送る"
               )
             }
           }
         }.foregroundStyle(
-          session.targets.isEmpty && session.feedback == nil
+          !session.hasInk && session.feedback == nil
             ? Color(uiColor: .secondaryLabel) : .white
         )
         // Keep Fit and the tools in place when the target count changes.
@@ -547,19 +585,22 @@ struct BoardView: View {
         .padding(.horizontal, narrow ? 6 : 10)
         .frame(width: narrow ? 44 : 140, height: 38)
         .background(
-          session.targets.isEmpty && session.feedback == nil
+          !session.hasInk && session.feedback == nil
             ? Color(uiColor: .tertiarySystemFill) : Color(red: 0.31, green: 0.25, blue: 0.84),
           in: Capsule()
         )
         .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-      }.buttonStyle(MapButtonStyle()).disabled(session.busy || session.targets.isEmpty)
+      }.buttonStyle(MapButtonStyle()).disabled(session.busy || !session.hasInk)
         .accessibilityLabel(
           session.busy
             ? "送信中"
-            : session.feedback
-              ?? (session.groupTarget != nil
-                ? "セットに送信"
-                : session.targets.isEmpty ? "送信" : String(session.targets.count) + " 枚を送る")
+            : session.delivery != nil
+              ? "不足分を再送"
+              : session.feedback
+                ?? (session.groupTarget != nil
+                  ? "セットに送信"
+                  : session.targets.isEmpty
+                    ? (session.hasInk ? "全体図を送信" : "送信") : String(session.targets.count) + " 枚を送る")
         )
         .accessibilityIdentifier("board-send")
     }.fixedSize(horizontal: false, vertical: true).labelStyle(.iconOnly).buttonStyle(

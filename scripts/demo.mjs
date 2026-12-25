@@ -111,7 +111,11 @@ assert.equal(reply.kind, "image");
 const bytes = (path) => readFileSync(join(root, ".feedback", path));
 assert.deepEqual(bytes(reply.images[0].path), sample(true));
 writeFileSync(file, sample(false, true));
-post("--author", "UI担当", file, "-m", "右端に揃えました");
+const comparison = process.env.DF_DEMO_PAIR
+  ? [join(root, "2-reference.png")]
+  : [];
+if (comparison.length) writeFileSync(comparison[0], original);
+post("--author", "UI担当", file, ...comparison, "-m", "右端に揃えました");
 const next = call("pull");
 assert.deepEqual(next.new_replies, []);
 assert.deepEqual(bytes(image.event.images[0].path), original);

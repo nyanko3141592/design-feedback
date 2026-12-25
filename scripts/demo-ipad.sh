@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 base="$PWD"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/design-feedback-ui.XXXXXX")
 root="$tmp/demo"
-node scripts/demo.mjs "$root"
+DF_DEMO_PAIR=1 node scripts/demo.mjs "$root"
 echo "Demo directory: $tmp"
 studio="$tmp/studio"
 DF_MAP_EXAMPLE=1 scripts/demo-studio.sh "$studio"
@@ -95,11 +95,11 @@ const pull = () => JSON.parse(execFileSync(process.execPath,
   ["packages/cli/dist/index.js", "-C", root, "pull", "--json"], {encoding:"utf8"}));
 const other = JSON.parse(execFileSync(process.execPath,
   ["packages/cli/dist/index.js", "-C", process.argv[3], "pull", "--json"], {encoding:"utf8"}));
-assert.equal(other.new_replies.length,1);
+assert.equal(other.new_replies.length,2);
 assert.equal(other.thread_requests.length,1);
 assert.equal(other.thread_requests[0].title,"Trip map");
 const events=other.conversations[0].timeline;
-assert.deepEqual(events.map(e=>e.branch),["main","feature/compact","feature/compact"]);
+assert.deepEqual(events.map(e=>e.branch),["main","feature/compact","feature/compact","feature/compact"]);
 assert.equal(events[2].reply_to,events[1].id);
 console.log("Project isolation verified · Fieldnotes / feature/compact");
 const first = pull();
@@ -108,6 +108,8 @@ const history = first.conversations[0].timeline;
 const replies = history.filter(e => first.new_replies.includes(e.id));
 const maps = replies.filter(e => e.text.includes("マップ全体図"));
 assert.equal(maps.length, 1);
+assert.equal(new Set(replies.filter(e=>e.map).map(e=>e.map.id)).size,1);
+assert.equal(maps[0].map.total,3);
 const images = replies.filter(e => !maps.includes(e));
 assert.equal(images.length, 3); // Two board cells and the single-image editor.
 assert.equal(first.new_replies.length, 4);
@@ -123,12 +125,11 @@ function assertPlainMargin(png) {
 }
 const overview = image(maps[0]);
 assertPlainMargin(overview);
-assert.equal(overview.width,720);
-assert.equal(overview.height,1080);
+assert(overview.width > 720 && overview.height > 1080);
 for (const side of [0,1]) {
   let ink=0, blue=0;
-  for(let y=0;y<overview.height;y++) for(let x=side*360;x<(side+1)*360;x++){
-    const k=(y*720+x)*4;
+  for(let y=0;y<overview.height;y++) for(let x=Math.floor(side*overview.width/2);x<Math.floor((side+1)*overview.width/2);x++){
+    const k=(y*overview.width+x)*4;
     const [r,g,b]=overview.data.subarray(k,k+3);
     if(r>185 && g<125 && b<135) ink++;
     if(r<120 && g<135 && b>155) blue++;
@@ -141,9 +142,10 @@ let edited = 0;
 for (const event of images) {
   assert.equal(event.role, "human");
   assert.equal(event.kind, "image");
-  const n = originals.findIndex(e => e.id === event.reply_to);
+  const post=originals.find(e=>e.id===event.reply_to);
+  const n=post.images.findIndex(i=>i.screen===event.images[0].screen);
   assert.notEqual(n, -1);
-  const before = image(originals[n]), after = image(event);
+  const before = image({images:[post.images[n]]}), after = image(event);
   assert.equal(before.width, after.width);
   assert.equal(before.height, after.height);
   assert(!before.data.equals(after.data));
@@ -160,11 +162,11 @@ for (const event of images) {
     assert(blue>500);
     // The first card's line starts on the left, the second on the right.
     assert.equal(redX/red<after.width/2,n===0);
-    assert.equal(blueX/blue<after.width*0.56,n===0);
+    assert.equal(blueX/blue<after.width*0.56,n===1);
     console.log("Margin verified",event.reply_to,red,"red pixels below the photo");
     margins.push(n);
   } else {
-    assert.equal(n,1);
+    assert.equal(n,0);
     edited++;
   }
 }

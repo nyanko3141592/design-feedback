@@ -108,10 +108,13 @@ final class ExchangeTests: XCTestCase {
     let picture = Picture(turn: turn, screen: turn.post.images[0])
     let board = BoardLayout([picture, picture, picture])
     let drawing = PKDrawing(strokes: [line(2250, 2470, y: 2240), line(2780, 2810, y: 1500)])
-    XCTAssertEqual(board.regions(drawing).keys.sorted(), [0, 1, 2])
+    XCTAssertEqual(board.regions(drawing).keys.sorted(), [0, 1])
+    XCTAssertTrue(board.regions(PKDrawing(strokes: [line(2780, 2810, y: 1500)])).isEmpty)
     XCTAssertTrue(board.overview(drawing).contains(drawing.bounds))
     XCTAssertTrue(board.overview(drawing).contains(board.content))
     XCTAssertTrue(board.regions(PKDrawing()).isEmpty)
+    let tail = PKDrawing(strokes: [line(2100, 1800, y: 2240)])
+    XCTAssertTrue(try XCTUnwrap(board.regions(tail)[0]).contains(tail.bounds))
     XCTAssertEqual(board.slots[1].image.minX - board.slots[0].image.maxX, 36)
     XCTAssertEqual(board.slots.map(\.version), [1, 1, 1])
   }
@@ -156,7 +159,20 @@ final class ExchangeTests: XCTestCase {
     XCTAssertTrue(board.layout.overview(PKDrawing()).contains(board.layout.links[1].bounds))
     XCTAssertLessThan(slots[1].image.height, slots[0].image.height)
     XCTAssertGreaterThan(slots[3].image.minY, slots[1].image.maxY)
-    board.groupTarget = try XCTUnwrap(slots[1].group)
+    let key = try XCTUnwrap(slots[1].group)
+    let header = try XCTUnwrap(board.layout.headers[key])
+    let headingInk = PKDrawing(strokes: [
+      line(Int(header.minX + 5), Int(header.midX), y: Int(header.midY))
+    ])
+    XCTAssertEqual(board.layout.addressedGroups(headingInk), [key])
+    XCTAssertTrue(board.layout.regions(headingInk).isEmpty)
+    XCTAssertEqual(slots[1].cell.size, slots[3].cell.size)
+    board.canvas.drawing = PKDrawing(strokes: headingInk.strokes + [line(2410, 2440, y: 2100)])
+    let mix = try XCTUnwrap(BoardDelivery(board))
+    XCTAssertEqual(mix.groups, [key])
+    XCTAssertEqual(mix.parts.count, 2)
+    XCTAssertEqual(mix.related.count, 3)
+    board.groupTarget = key
     board.canvas.drawing = PKDrawing(strokes: [line(2400, 2600, y: 2050)])
     board.canvasViewDrawingDidChange(board.canvas)
     await board.send(exchange)
@@ -177,6 +193,9 @@ final class ExchangeTests: XCTestCase {
     let json = try String(contentsOf: file, encoding: .utf8)
       .replacingOccurrences(of: "r001", with: "r002")
       .replacingOccurrences(of: "nonce", with: "nonce2")
+      .replacingOccurrences(of: "home", with: "second")
+    try FileManager.default.moveItem(
+      at: next.appending(path: "1-home.png"), to: next.appending(path: "1-second.png"))
     try Data(json.utf8).write(to: file)
     let exchange = Exchange()
     let board = BoardSession()
@@ -189,17 +208,86 @@ final class ExchangeTests: XCTestCase {
     board.canvasViewDrawingDidChange(board.canvas)
     board.update([items[1]])
     XCTAssertEqual(board.cards.count, 2)
-    let missing = next.appending(path: "1-home.png")
+    let missing = next.appending(path: "1-second.png")
     try FileManager.default.removeItem(at: missing)
     await board.send(exchange)
     XCTAssertNotNil(board.failure)
     XCTAssertEqual(board.targets, [0, 1])
     try original.write(to: missing)
-    await board.send(exchange)
+    let partial = try await exchange.scan(root)
+    XCTAssertTrue(Turn.completed(partial.turns).flatMap(\.messages).isEmpty)
+    let sendID = try XCTUnwrap(board.delivery?.id)
+    XCTAssertEqual(board.delivery?.parts.filter(\.saved).count, 1)
+    let resumed = BoardSession()
+    resumed.update(items)
+    XCTAssertEqual(resumed.delivery?.id, sendID)
+    resumed.update([items[1]])
+    await resumed.send(exchange)
+    XCTAssertNil(resumed.failure)
     let result = try await exchange.scan(root)
     XCTAssertEqual(result.turns.map { $0.messages.count }.sorted(), [1, 2])
-    XCTAssertTrue(board.canvas.drawing.strokes.isEmpty)
-    XCTAssertEqual(board.cards.count, 1)
+    XCTAssertTrue(resumed.canvas.drawing.strokes.isEmpty)
+    XCTAssertEqual(resumed.cards.count, 1)
+  }
+
+  @MainActor
+  func testStackHistoryAndFreeInk() async throws {
+    let (root, _, _) = try fixture()
+    let exchange = Exchange()
+    let original = try await exchange.scan(root).turns[0]
+    var post = original.post
+    post.round = "r002"
+    post.images[0].hash = "different"
+    let changed = Turn(root: root, post: post, seen: false, messages: [], replyVersion: "")
+    post.round = "r003"
+    let same = Turn(root: root, post: post, seen: false, messages: [], replyVersion: "")
+    let history = BoardLayout.history(TimelineItem.history([same, changed, original]))
+    XCTAssertEqual(history.map { $0.screen.revision }, [1, 2, 2])
+    XCTAssertEqual(history.last?.screen.parentVersionID, "r001/home")
+    XCTAssertEqual(BoardLayout.latest(history).map { $0.screen.versionID }, ["r002/home"])
+    let session = BoardSession()
+    session.update(TimelineItem.history([original]))
+    await session.send(exchange)
+    let empty = try await exchange.scan(root)
+    XCTAssertTrue(empty.turns[0].messages.isEmpty)
+    session.canvas.drawing = PKDrawing(strokes: [line(800, 900, y: 1000)])
+    session.canvasViewDrawingDidChange(session.canvas)
+    let plan = try XCTUnwrap(BoardDelivery(session))
+    XCTAssertEqual(plan.parts.count, 1)
+    XCTAssertTrue(plan.related.isEmpty)
+    await session.send(exchange)
+    XCTAssertNil(session.failure)
+    let delivered = try await exchange.scan(root)
+    XCTAssertEqual(delivered.turns[0].messages.count, 1)
+  }
+  @MainActor
+  func testSavedViewportAndChangeJump() async throws {
+    let (root, _, _) = try fixture()
+    let exchange = Exchange()
+    let original = try await exchange.scan(root).turns[0]
+    var post = original.post
+    post.round = "r002"
+    post.images[0].hash = "updated"
+    let changed = Turn(root: root, post: post, seen: false, messages: [], replyVersion: "")
+    let items = TimelineItem.history([original, changed])
+    func open() -> BoardSurface {
+      let session = BoardSession()
+      session.update(items)
+      let view = BoardSurface(session: session, exchange: exchange)
+      view.frame = CGRect(x: 0, y: 0, width: 820, height: 1024)
+      view.layoutIfNeeded()
+      return view
+    }
+    let before = open()
+    before.fit(CGRect(x: 2350, y: 2200, width: 410, height: 512))
+    let after = open()
+    XCTAssertEqual(after.session.canvas.zoomScale, 2, accuracy: 0.01)
+    XCTAssertEqual(
+      after.session.canvas.contentOffset.x, before.session.canvas.contentOffset.x, accuracy: 1)
+    after.focusChange()
+    XCTAssertEqual(
+      after.session.canvas.bounds.midX / after.session.canvas.zoomScale,
+      after.session.layout.slots[0].image.midX, accuracy: 1)
   }
 
   func fixture() throws -> (URL, URL, Data) {

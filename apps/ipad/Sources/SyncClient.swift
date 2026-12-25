@@ -17,6 +17,7 @@ struct SyncClient {
       let post: Post
       let messages: [Message]
     }
+    var mapOverview: Bool?
     let turns: [Entry]
     let skipped: Int
   }
@@ -92,7 +93,8 @@ struct SyncClient {
     let data = try await request(root.appending(path: "v1/timeline"))
     let feed = try JSONDecoder().decode(Feed.self, from: data)
     let turns = try feed.turns.map { entry in
-      let post = entry.post
+      var post = entry.post
+      post.mapOverview = feed.mapOverview == true
       guard post.schema == 1, !post.token.isEmpty,
         post.session.range(of: #"^[a-z0-9_-]+$"#, options: .regularExpression) != nil,
         post.round.range(of: #"^r[0-9]{3,}$"#, options: .regularExpression) != nil,
@@ -172,7 +174,8 @@ struct SyncClient {
       schema: 1, id: id.uuidString.lowercased(), token: item.turn.post.token,
       screen: item.screen.id,
       created: Date().formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)),
-      files: files.mapValues(digest))
+      files: files.mapValues(digest),
+      map: item.turn.post.mapOverview ? MapReceipt.parse(files) : nil)
     let data = try await request(
       item.remoteURL.appending(path: "messages"),
       upload: Upload(message: message, attachments: files))

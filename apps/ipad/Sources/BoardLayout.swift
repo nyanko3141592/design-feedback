@@ -4,12 +4,68 @@ import UIKit
 // Map coordinates are independent of window size, zoom, and scroll position.
 struct BoardLayout {
   struct Slot {
+    let cell: CGRect
     let image: CGRect
     let version: Int
     let title: String
     let group: String?
-    var bounds: CGRect { image.insetBy(dx: -18, dy: -40) }
+    var bounds: CGRect { cell.insetBy(dx: -17, dy: -32) }
   }
+  let headers: [String: CGRect]
+
+  // Version identity follows the bytes, independently of post and reply counts.
+  static func history(_ items: [TimelineItem]) -> [Picture] {
+    var last = [String: Post.Screen]()
+    var result = [Picture]()
+    for picture in pictures(items).sorted(by: {
+      (Int($0.turn.post.round.dropFirst()) ?? 0) < (Int($1.turn.post.round.dropFirst()) ?? 0)
+    }) {
+      var screen = picture.screen
+      let old = last[screen.id]
+      let same = old?.hash == screen.hash
+      screen.changed = old != nil && !same
+      screen.revision = screen.revision ?? ((old?.revision ?? 0) + (same ? 0 : 1))
+      screen.versionID =
+        screen.versionID ?? (same ? old?.versionID : picture.turn.post.round + "/" + screen.id)
+      screen.parentVersionID =
+        screen.parentVersionID ?? (same ? old?.parentVersionID : old?.versionID)
+      last[screen.id] = screen
+      result.append(Picture(turn: picture.turn, screen: screen))
+    }
+    return result
+  }
+  static func latest(_ history: [Picture]) -> [Picture] {
+    var cards = [Picture]()
+    var previous: String?
+    for card in history {
+      if card.turn.id != previous {
+        previous = card.turn.id
+        let removed = Set(card.turn.post.removed)
+        let current = Set(card.turn.post.images.map(\.id))
+        cards.removeAll { removed.contains($0.screen.name) && !current.contains($0.screen.id) }
+      }
+      if let index = cards.firstIndex(where: { $0.screen.id == card.screen.id }) {
+        cards[index] = card
+      } else {
+        cards.append(card)
+      }
+    }
+    // Group membership can change without changing the image bytes.
+    var seen = Set<String>()
+    return cards.flatMap { card -> [Picture] in
+      let members =
+        card.turn.post.groups?.first { $0.members.contains(card.screen.id) }?.members ?? [
+          card.screen.id
+        ]
+      return members.compactMap { id in
+        guard let match = cards.first(where: { $0.screen.id == id && $0.turn.id == card.turn.id }),
+          seen.insert(id).inserted
+        else { return nil }
+        return match
+      }
+    }
+  }
+
   let links: [MapLink]
   let slots: [Slot]
   let extent: CGSize
@@ -38,14 +94,16 @@ struct BoardLayout {
     var lastGrid: String?
     var position = 0
     var occupied = CGRect.null
+    var headings = [String: CGRect]()
     for item in cards {
       let screen = item.screen
       let old = versions[screen.id]
-      let version = screen.version ?? ((old?.1 ?? 0) + (old?.0 == screen.hash ? 0 : 1))
+      let version =
+        screen.revision ?? screen.version ?? ((old?.1 ?? 0) + (old?.0 == screen.hash ? 0 : 1))
       versions[screen.id] = (screen.hash, version)
       let set = item.turn.post.groups?.first { $0.members.contains(screen.id) }
       let key = set.map { item.turn.id + "/" + $0.id }
-      let grid = set?.layout == "grid"
+      let grid = set != nil
       if key != lastGrid || !grid {
         gridStart = x
         position = 0
@@ -65,15 +123,24 @@ struct BoardLayout {
         cell = CGRect(x: x, y: top, width: w, height: w / ratio)
       }
       x = max(x, cell.maxX + 36)
+      if let key {
+        let bar = CGRect(x: cell.minX, y: top - 94, width: cell.width, height: 50)
+        headings[key] = (headings[key] ?? .null).union(bar)
+        occupied = occupied.union(bar)
+      }
       let rect = aspectFit(ratio, cell)
-      let round = Int(item.turn.post.round.dropFirst()) ?? 0
+      let round =
+        Int(
+          (screen.versionID?.split(separator: "/").first.map(String.init) ?? item.turn.post.round)
+            .dropFirst()) ?? 0
       let label =
-        (set == nil ? "" : screen.caption + "  ·  ") + "v" + String(version) + "  ·  #"
-        + String(round)
-      let slot = Slot(image: rect, version: version, title: label, group: key)
+        (screen.changed ? "● " : "") + "v" + String(version) + "  ·  #"
+        + String(round) + (set == nil ? "" : " · " + screen.caption)
+      let slot = Slot(cell: cell, image: rect, version: version, title: label, group: key)
       result.append(slot)
       occupied = occupied.union(slot.bounds)
     }
+    headers = headings
     slots = result
     links = MapLink.resolve(cards, slots: result)
     for link in links { occupied = occupied.union(link.bounds) }
@@ -86,29 +153,54 @@ struct BoardLayout {
     return content.union(ink).insetBy(dx: -30, dy: -38)
   }
 
-  // A shared gutter belongs to the closest image. Retain both ends of
-  // connecting strokes, including lines drawn outside the visible viewport.
-  func regions(_ drawing: PKDrawing) -> [Int: CGRect] {
-    var result: [Int: CGRect] = [:]
-    for stroke in drawing.strokes {
-      let rect = stroke.renderBounds
-      var hits = [Int]()
-      var nearest: Int?
-      var distance = CGFloat.infinity
-      for (i, s) in slots.enumerated() {
-        if s.bounds.intersects(rect) { hits.append(i) }
-        let dx = max(0, s.image.minX - rect.maxX, rect.minX - s.image.maxX)
-        let dy = max(0, s.image.minY - rect.maxY, rect.minY - s.image.maxY)
-        if dx * dx + dy * dy < distance {
-          distance = dx * dx + dy * dy
-          nearest = i
-        }
+  // Clip each path segment to the rectangle on both axes. A curved arrow's
+  // bounding box alone would also address cards that the line never touches.
+  private func crosses(_ stroke: PKStroke, _ zone: CGRect) -> Bool {
+    guard zone.intersects(stroke.renderBounds) else { return false }
+    var previous: CGPoint?
+    for point in stroke.path {
+      let end = point.location.applying(stroke.transform)
+      defer { previous = end }
+      if zone.contains(end) { return true }
+      guard let start = previous else { continue }
+      var lower: CGFloat = 0
+      var upper: CGFloat = 1
+      func clips(_ a: CGFloat, _ b: CGFloat, _ lo: CGFloat, _ hi: CGFloat) -> Bool {
+        if a == b { return lo <= a && a <= hi }
+        let x = (lo - a) / (b - a)
+        let y = (hi - a) / (b - a)
+        lower = max(lower, min(x, y))
+        upper = min(upper, max(x, y))
+        return lower <= upper
       }
-      if hits.isEmpty, let nearest { hits = [nearest] }
-      for i in hits {
-        let image = slots[i].image
-        let part = hits.count == 1 ? rect : rect.intersection(image.insetBy(dx: -18, dy: -40))
-        result[i] = (result[i] ?? image).union(part)
+      if clips(start.x, end.x, zone.minX, zone.maxX) && clips(start.y, end.y, zone.minY, zone.maxY)
+      {
+        return true
+      }
+    }
+    return false
+  }
+
+  func addressedGroups(_ drawing: PKDrawing) -> [String] {
+    headers.compactMap { key, rect in
+      drawing.strokes.contains { crosses($0, rect) } ? key : nil
+    }.sorted()
+  }
+
+  // A stroke in open space has no image recipient.
+  func regions(_ drawing: PKDrawing) -> [Int: CGRect] {
+    var result = [Int: CGRect]()
+    for stroke in drawing.strokes {
+      let hits = slots.indices.compactMap { i -> (Int, CGRect)? in
+        let slot = slots[i]
+        let zone = slot.group == nil ? slot.cell.insetBy(dx: -17, dy: -124) : slot.bounds
+        return crosses(stroke, zone) ? (i, zone) : nil
+      }
+      for (i, zone) in hits {
+        // The hit area selects a recipient. Never use it to cut off a
+        // single-card note that continues into the surrounding whitespace.
+        let piece = hits.count == 1 ? stroke.renderBounds : stroke.renderBounds.intersection(zone)
+        result[i] = (result[i] ?? slots[i].image).union(piece)
       }
     }
     return result.mapValues { $0.insetBy(dx: -16, dy: -16) }
@@ -134,12 +226,18 @@ struct BoardLayout {
     let source = cards[anchor].screen
     let crop = indices.reduce(drawing.bounds) { $0.union(slots[$1].bounds) }.insetBy(
       dx: -16, dy: -16)
-    let size = CGSize(width: source.width, height: source.height)
+    let post = cards[anchor].turn
+    let factor = min(3, 3072 / max(crop.width, crop.height))
+    let size =
+      (post.root.isFileURL || post.post.mapOverview)
+      ? CGSize(width: max(1, ceil(crop.width * factor)), height: max(1, ceil(crop.height * factor)))
+      : CGSize(width: source.width, height: source.height)
     let page = aspectFit(crop.width / crop.height, CGRect(origin: .zero, size: size))
     let z = page.width / crop.width
     guard
       let ctx = CGContext(
-        data: nil, width: source.width, height: source.height, bitsPerComponent: 8, bytesPerRow: 0,
+        data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8,
+        bytesPerRow: 0,
         space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
     else { throw ExchangeError.invalid }
     ctx.setFillColor(UIColor.white.cgColor)

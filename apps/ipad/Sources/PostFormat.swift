@@ -3,6 +3,7 @@ import Foundation
 private enum Field: String, CodingKey {
   case id, name, caption, label, change, hash, width, height, version
   case schema, author, project, branch, session, round, token, title, message, text, created, images
+  case revision_number, version_id, parent_version_id, removed
   case groups, diagram, members, layout
 }
 extension KeyedDecodingContainer where K == Field {
@@ -33,6 +34,12 @@ extension Post.Screen {
     hash = try c.decodeIfPresent(String.self, forKey: .hash) ?? ""
     width = try c.decodeIfPresent(Int.self, forKey: .width) ?? 0
     height = try c.decodeIfPresent(Int.self, forKey: .height) ?? 0
+    versionID = c.text(.version_id)
+    parentVersionID = c.text(.parent_version_id)
+    if let n = try? c.decode(Int.self, forKey: .revision_number), n > 0 && n < 9_007_199_254_740_992
+    {
+      revision = n
+    }
     if let v = try? c.decode(Int.self, forKey: .version), v > 0 && v < 9_007_199_254_740_992 {
       version = v
     }
@@ -67,6 +74,7 @@ extension Post {
     title = c.text(.title) ?? ""
     message = c.text(.message) ?? c.text(.text) ?? ""
     created = c.text(.created) ?? ""
+    removed = (try? c.decode([String].self, forKey: .removed)) ?? []
     images = try c.decode([Screen].self, forKey: .images)
     let ids = Set(images.map(\.id))
     guard ids.count == images.count, Set(images.map(\.name)).count == images.count else {

@@ -156,7 +156,7 @@ final class Inbox: ObservableObject {
         pending = true
         continue
       }
-      turns = next.sorted { $0.post.created > $1.post.created }
+      turns = Turn.completed(next).sorted { $0.post.created > $1.post.created }
       let histories = Dictionary(grouping: turns, by: { $0.post.project.id }).mapValues(
         TimelineItem.history)
       if catalog.isEmpty {
@@ -490,7 +490,11 @@ struct Conversations: View {
       }
     }
     .fullScreenCover(item: $editor, onDismiss: { Task { await inbox.refresh() } }) { item in
-      Editor(item: item, exchange: inbox.exchange) { sent = item.turn.id + "/" + $0 }
+      if item.message?.map?.kind == "overview" {
+        HistoryImage(item: item, exchange: inbox.exchange)
+      } else {
+        Editor(item: item, exchange: inbox.exchange) { sent = item.turn.id + "/" + $0 }
+      }
     }
     .task(id: phase) {
       guard phase == .active else { return }
@@ -623,7 +627,8 @@ struct PreviewTile: View {
         }.frame(width: tileWidth, height: tileHeight)
       }
       HStack {
-        Text(item.screen.caption).font(.headline).lineLimit(panelWidth == nil ? 1 : 2)
+        Text(item.message?.map?.kind == "overview" ? "マップ全体図" : item.screen.caption).font(.headline)
+          .lineLimit(panelWidth == nil ? 1 : 2)
         Spacer()
         if item.message != nil {
           Image(systemName: "pencil.circle.fill").foregroundStyle(.indigo)
@@ -648,7 +653,9 @@ struct PreviewTile: View {
         }
         if item.message != nil {
           let details = try await exchange.summary(item)
-          note = details.text
+          note =
+            details.text.hasPrefix("DFMAP1 ")
+            ? details.text.split(separator: "\n").dropFirst().joined(separator: "\n") : details.text
           hasAudio = details.audio
         } else {
           note = ""

@@ -10,8 +10,13 @@ struct Post: Decodable {
     var hash: String
     var width, height: Int
     var version: Int? = nil
+    var versionID: String?
+    var parentVersionID: String?
+    var revision: Int?
+    var changed = false
     var stem: String { String(name.dropLast(4)) }
   }
+  var mapOverview = false
   let schema: Int
   let author: String?
   var speaker: String { author ?? "エージェント" }
@@ -28,16 +33,29 @@ struct Post: Decodable {
     let id, title, layout: String
     let members: [String]
   }
+  var removed: [String] = []
   var groups: [CandidateSet]? = nil
   var diagram: PostDiagram? = nil
   var thread: String { project.id + "/" + session }
   var key: String { thread + "/" + round }
 }
 
+struct MapReceipt: Codable, Equatable {
+  let id, kind: String
+  let part, total: Int
+  static func parse(_ files: [String: Data]) -> Self? {
+    guard let bytes = files["note.txt"],
+      let line = String(data: bytes, encoding: .utf8)?.split(separator: "\n").first,
+      line.hasPrefix("DFMAP1 ")
+    else { return nil }
+    return try? JSONDecoder().decode(Self.self, from: Data(line.dropFirst(7).utf8))
+  }
+}
 struct Message: Codable, Identifiable, Equatable {
   let schema: Int
   let id, token, screen, created: String
   let files: [String: String]
+  var map: MapReceipt? = nil
   var legacy: Bool { id.hasPrefix("files-") }
 }
 
@@ -61,6 +79,7 @@ struct TimelineItem: Identifiable {
       return turn.post.speaker + " · "
         + (turn.post.message.isEmpty ? (turn.post.images.first?.caption ?? "") : turn.post.message)
     }
+    if message.map?.kind == "overview" { return "あなた · マップ全体図" }
     let kind =
       message.files["ink.png"] != nil ? "画像" : message.files["note.txt"] != nil ? "メモ" : "音声"
     let caption = turn.post.images.first { $0.id == message.screen }?.caption ?? message.screen
@@ -398,7 +417,7 @@ actor Exchange {
       let message = Message(
         schema: 1, id: key, token: item.turn.post.token, screen: item.screen.id,
         created: Date().formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)),
-        files: hashes)
+        files: hashes, map: MapReceipt.parse(files))
       try write(JSONEncoder().encode(message), receipt)
     }
   }
@@ -457,5 +476,35 @@ actor Exchange {
     let image = try Self.downsample(CGImageSourceCreateWithURL(file as CFURL, options))
     previews.setObject(image, forKey: key, cost: image.bytesPerRow * image.height)
     return image
+  }
+}
+
+extension Turn {
+  // Do not show half a drawing in the timeline when polling races a send.
+  static func completed(_ turns: [Turn]) -> [Turn] {
+    var batches = [String: [MapReceipt]]()
+    for turn in turns {
+      for part in turn.messages.compactMap(\.map) {
+        batches[turn.post.thread + "/" + part.id, default: []].append(part)
+      }
+    }
+    let ready = Set(
+      batches.compactMap { key, parts -> String? in
+        guard
+          parts.allSatisfy({ $0.total == parts.count && $0.part >= 0 && $0.part < parts.count }),
+          Set(parts.map(\.part)).count == parts.count,
+          parts.contains(where: { $0.kind == "overview" && $0.part == parts.count - 1 })
+        else { return nil }
+        return key
+      })
+    return turns.map { turn in
+      let messages = turn.messages.filter { message in
+        guard let map = message.map else { return true }
+        return ready.contains(turn.post.thread + "/" + map.id)
+      }
+      return Turn(
+        root: turn.root, post: turn.post, seen: turn.seen, messages: messages,
+        replyVersion: turn.replyVersion)
+    }
   }
 }
